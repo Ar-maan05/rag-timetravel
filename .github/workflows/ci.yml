@@ -47,13 +47,13 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Lint (ruff check)
-        run: uv run ruff check rag_timetravel/
+        run: uv run ruff check src/rag_timetravel/
 
       - name: Format check (ruff format)
-        run: uv run ruff format --check rag_timetravel/
+        run: uv run ruff format --check src/rag_timetravel/
 
       - name: Type check (mypy)
-        run: uv run mypy rag_timetravel/ --ignore-missing-imports
+        run: uv run mypy src/rag_timetravel/ --ignore-missing-imports
         continue-on-error: true  # non-blocking until type stubs are complete
 
       - name: Run tests (fast only, no GPU/LLM)

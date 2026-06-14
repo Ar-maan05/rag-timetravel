@@ -22,9 +22,9 @@ CI runs these four checks on Python 3.11, 3.12, and 3.13, and they must pass
 before a PR can merge. Run them locally first:
 
 ```bash
-uv run ruff check rag_timetravel/          # lint
-uv run ruff format --check rag_timetravel/ # formatting (run without --check to fix)
-uv run mypy rag_timetravel/               # static type checking
+uv run ruff check src/rag_timetravel/          # lint
+uv run ruff format --check src/rag_timetravel/ # formatting (run without --check to fix)
+uv run mypy src/rag_timetravel/               # static type checking
 uv run pytest tests/ -m "not slow"        # fast tests (no GPU, no LLM, no network)
 ```
 

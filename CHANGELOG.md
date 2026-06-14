@@ -1,6 +1,17 @@
 # CHANGELOG
 
-## 0.1.0 (unreleased)
+## 1.0.0 - 2026-06-14
+
+First stable release. The pipeline, event store (SQLite and PostgreSQL), index
+versioning, replay, diff, bisect, cron snapshots, web dashboard, and MCP server
+are all in place, and the public API is now considered stable.
+
+### Changed
+- Moved the package to a `src/` layout (`src/rag_timetravel/`). No import
+  changes for consumers; `import rag_timetravel` is unchanged.
+- Updated CI, contributor docs, and the PR template to the new source path.
+
+## 0.1.0 - 2026-06-14
 
 ### Added
 - `EventStore`: async append-only SQLite event log (JSON payloads) with indices on query_id, timestamp, event_type

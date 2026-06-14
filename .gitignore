@@ -6,6 +6,14 @@ dist/
 build/
 .venv/
 venv/
+uv.lock
+
+# Testing / tooling caches
+.coverage
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
 # Project data (don't commit)
 *_project/
