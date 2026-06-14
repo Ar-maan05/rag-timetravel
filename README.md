@@ -293,14 +293,22 @@ mypy rag_timetravel/
 - [x] LanceDB index versioning via `checkout`
 - [x] Query, replay, diff (JSON + HTML report)
 - [x] CLI + FastAPI server
-- [ ] PostgreSQL event store backend
-- [ ] Snapshot scheduling (cron-style)
-- [ ] `bisect` command: binary search across snapshots to find when an answer changed
-- [ ] Web UI for browsing event traces
-- [ ] MCP server wrapper
+- [x] PostgreSQL event store backend
+- [x] Snapshot scheduling (cron-style)
+- [x] `bisect` command: binary search across snapshots to find when an answer changed
+- [x] Web UI for browsing event traces
+- [x] MCP server wrapper
+
+### Future Explorations
+
+- [ ] **Advanced Retrieval Replay:** Hybrid search (vector + BM25) and re-ranker versioning
+- [ ] **Visual Diffing & Analytics:** Ingested document diffs and embedding drift visualization
+- [ ] **Cloud Storage Backends:** Support LanceDB checkouts directly from S3/GCS
+- [ ] **Observability Integrations:** Export time-travel traces to OpenTelemetry, Langfuse, or Phoenix
 
 ---
 
 ## License
 
 MIT
+
