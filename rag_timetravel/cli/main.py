@@ -62,6 +62,7 @@ async def _open_pipeline(project: str):
 
 # ── ingest ─────────────────────────────────────────────────────────────────────
 
+
 @app.command()
 def ingest(
     path: str = typer.Argument(..., help="File or directory to ingest"),
@@ -99,6 +100,7 @@ def ingest(
 
 # ── snapshot ───────────────────────────────────────────────────────────────────
 
+
 @app.command()
 def snapshot(
     label: str | None = typer.Option(None, "--label", "-l", help="Human-readable label"),
@@ -120,6 +122,7 @@ def snapshot(
 
 
 # ── query ──────────────────────────────────────────────────────────────────────
+
 
 @app.command()
 def query(
@@ -149,6 +152,7 @@ def query(
 
 
 # ── replay ─────────────────────────────────────────────────────────────────────
+
 
 @app.command()
 def replay(
@@ -194,6 +198,7 @@ def replay(
 
 # ── diff ───────────────────────────────────────────────────────────────────────
 
+
 @app.command()
 def diff(
     left: str = typer.Option(..., "--left", "-l", help="Left (before) query_id or replay_id"),
@@ -221,6 +226,7 @@ def diff(
 
 
 # ── trace ──────────────────────────────────────────────────────────────────────
+
 
 @app.command()
 def trace(
@@ -254,6 +260,7 @@ def trace(
 
 
 # ── snapshots ──────────────────────────────────────────────────────────────────
+
 
 @app.command(name="snapshots")
 def list_snapshots(
@@ -294,6 +301,7 @@ def list_snapshots(
 
 
 # ── bisect ────────────────────────────────────────────────────────────────────
+
 
 @app.command()
 def bisect(
@@ -345,8 +353,7 @@ def bisect(
             for i, step in enumerate(result.steps, 1):
                 icon = "[green]GOOD[/green]" if step.predicate_result else "[red]BAD[/red]"
                 console.print(
-                    f"  Step {i}: {step.snapshot_id[:8]}... "
-                    f"v{step.lancedb_version} {icon}"
+                    f"  Step {i}: {step.snapshot_id[:8]}... v{step.lancedb_version} {icon}"
                 )
             console.print("")
 
@@ -366,6 +373,7 @@ def bisect(
 
 
 # ── serve ──────────────────────────────────────────────────────────────────────
+
 
 @app.command()
 def serve(
@@ -392,6 +400,7 @@ def serve(
 
 # ── mcp ────────────────────────────────────────────────────────────────────────
 
+
 @app.command()
 def mcp(
     project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
@@ -412,6 +421,7 @@ def mcp(
 
 
 # ── helpers ────────────────────────────────────────────────────────────────────
+
 
 def _preview_payload(payload: dict) -> str:
     """One-line summary of the most interesting fields in an event payload."""

@@ -13,7 +13,7 @@ import pytest
 
 def test_mcp_server_creation(tmp_path):
     try:
-        import mcp
+        import mcp  # noqa: F401
     except ImportError:
         pytest.skip("mcp package is not installed")
         return

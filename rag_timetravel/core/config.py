@@ -98,5 +98,6 @@ class PipelineConfig:
     def bump(self) -> PipelineConfig:
         """Return a new PipelineConfig with a fresh config_id (all other values copied)."""
         import dataclasses
+
         copy = dataclasses.replace(self, config_id=str(uuid.uuid4()))
         return copy

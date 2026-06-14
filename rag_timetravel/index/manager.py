@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 @dataclass
 class ChunkResult:
     """A retrieved chunk with its relevance score."""
+
     chunk_id: str
     doc_id: str
     source: str
@@ -113,11 +114,20 @@ class IndexManager:
             ]
         )
 
-        # list_tables() in newer LanceDB, table_names() on older releases.
+        # Detect existing tables across different LanceDB SDK versions
         if hasattr(db, "list_tables"):
-            existing = await db.list_tables()
-        else:
+            res = await db.list_tables()
+            if isinstance(res, list):
+                existing = res
+            elif hasattr(res, "tables"):
+                existing = res.tables
+            else:
+                existing = list(res)
+        elif hasattr(db, "table_names"):
             existing = await db.table_names()
+        else:
+            existing = []
+
         if config.table_name in existing:
             table = await db.open_table(config.table_name)
         else:
@@ -306,6 +316,7 @@ class IndexManager:
 
 
 # ── Text chunking ──────────────────────────────────────────────────────────────
+
 
 def _chunk_text(text: str, chunk_size: int = 512, overlap: int = 64) -> list[str]:
     """

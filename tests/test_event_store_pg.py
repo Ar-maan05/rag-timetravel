@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import time
+
 import pytest
 import pytest_asyncio
 
@@ -34,6 +35,7 @@ async def pg_store():
 
     try:
         import asyncpg
+
         from rag_timetravel.core.event_store_pg import PostgresEventStore
     except ImportError:
         pytest.skip("asyncpg not installed")

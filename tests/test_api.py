@@ -127,18 +127,23 @@ async def test_ui_endpoints(client):
 
 @pytest.mark.asyncio
 async def test_bisect_endpoint(client):
-    # Ingest document and take snapshots
     await client.post("/ingest", json={"source": "a.txt", "text": "The refund window is 30 days."})
     await client.post("/snapshot", json={"label": "snap-1"})
 
-    await client.post("/ingest", json={"source": "b.txt", "text": "No returns or refunds are available."})
+    await client.post(
+        "/ingest",
+        json={"source": "b.txt", "text": "No returns or refunds are available."},
+    )
     await client.post("/snapshot", json={"label": "snap-2"})
 
     # Test bad request validation
     r = await client.post("/bisect", json={"query_text": "refund policy"})
     assert r.status_code == 400
 
-    r = await client.post("/bisect", json={"query_text": "refund policy", "contains": "yes", "not_contains": "no"})
+    r = await client.post(
+        "/bisect",
+        json={"query_text": "refund policy", "contains": "yes", "not_contains": "no"},
+    )
     assert r.status_code == 400
 
     # Test bisection execution

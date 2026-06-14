@@ -27,6 +27,7 @@ from rag_timetravel.core.events import (
 
 # ── Append + read ──────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_append_and_retrieve(store: EventStore):
     event = query_received("qid-1", "What is RAG?", "cfg-1")
@@ -115,6 +116,7 @@ async def test_count(store: EventStore):
 
 # ── Snapshots ──────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_save_and_retrieve_snapshot(store: EventStore):
     now = time.time()
@@ -167,6 +169,7 @@ async def test_list_snapshots_ordered(store: EventStore):
 
 # ── Configs ────────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_save_and_get_config(store: EventStore):
     from rag_timetravel.core.config import PipelineConfig
@@ -187,6 +190,7 @@ async def test_get_config_missing(store: EventStore):
 
 
 # ── Event round-trip ───────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_event_round_trip_all_types(store: EventStore):

@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 @dataclass
 class ChunkDelta:
     """Score change for a chunk that appeared in both results."""
+
     chunk_id: str
     left_score: float
     right_score: float

@@ -25,8 +25,8 @@ def create_mcp_server(project_path: str) -> Any:
             "Install it with: pip install 'rag-timetravel[mcp]'"
         ) from exc
 
-    from rag_timetravel.core.pipeline import RAGPipeline
     from rag_timetravel.core.config import PipelineConfig
+    from rag_timetravel.core.pipeline import RAGPipeline
 
     mcp = FastMCP("rag-timetravel")
 
@@ -166,10 +166,12 @@ def create_mcp_server(project_path: str) -> Any:
             keyword = contains.lower()
             predicate = lambda answer: keyword in answer.lower()  # noqa: E731
             desc = f"contains {contains!r}"
-        else:
+        elif not_contains:
             keyword = not_contains.lower()
             predicate = lambda answer: keyword not in answer.lower()  # noqa: E731
             desc = f"does not contain {not_contains!r}"
+        else:
+            return "Error: Provide contains or not_contains parameter."
 
         pipeline = await get_pipeline()
         from rag_timetravel.bisect.engine import BisectEngine

@@ -102,6 +102,7 @@ class Event:
 
 # ── Typed constructors (preferred over raw Event() calls) ─────────────────────
 
+
 def query_received(query_id: str, text: str, pipeline_config_id: str) -> Event:
     return Event(
         event_type=EventType.QUERY_RECEIVED,

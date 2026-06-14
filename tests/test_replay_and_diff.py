@@ -38,6 +38,7 @@ def mock_llm(answer: str = "Mock answer."):
 
 # ── ReplayEngine ───────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_replay_unknown_query_raises(tmp_path):
     from rag_timetravel.core.pipeline import RAGPipeline
@@ -116,6 +117,7 @@ async def test_replay_as_of(tmp_path):
 
 # ── Comparator / DiffReport ────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_diff_identical_queries(tmp_path):
     from rag_timetravel.core.pipeline import RAGPipeline
@@ -161,10 +163,19 @@ async def test_diff_to_dict_keys(tmp_path):
     d = report.to_dict()
 
     required_keys = {
-        "query_text", "left_query_id", "right_query_id",
-        "left_answer", "right_answer", "chunks_added", "chunks_removed",
-        "chunk_deltas", "answer_similarity", "token_overlap",
-        "left_latency_ms", "right_latency_ms", "latency_delta_ms",
+        "query_text",
+        "left_query_id",
+        "right_query_id",
+        "left_answer",
+        "right_answer",
+        "chunks_added",
+        "chunks_removed",
+        "chunk_deltas",
+        "answer_similarity",
+        "token_overlap",
+        "left_latency_ms",
+        "right_latency_ms",
+        "latency_delta_ms",
     }
     assert required_keys.issubset(d.keys())
     await pipeline.aclose()

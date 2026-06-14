@@ -10,9 +10,8 @@ download is required. The LLM is mocked via pytest monkeypatching.
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio

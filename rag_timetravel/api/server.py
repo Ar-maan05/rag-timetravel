@@ -34,6 +34,7 @@ from rag_timetravel.replay.engine import ReplayEngine
 
 # ── Request models ───────────────────────────────────────────────────────────
 
+
 class IngestRequest(BaseModel):
     source: str
     text: str
@@ -71,6 +72,7 @@ class BisectRequest(BaseModel):
 
 # ── App factories ────────────────────────────────────────────────────────────
 
+
 def create_app(pipeline: RAGPipeline) -> FastAPI:
     """Build an app around an already-initialised pipeline (no lifecycle mgmt)."""
     app = FastAPI(
@@ -83,9 +85,7 @@ def create_app(pipeline: RAGPipeline) -> FastAPI:
     return app
 
 
-def create_app_for_project(
-    project: str, config: PipelineConfig | None = None
-) -> FastAPI:
+def create_app_for_project(project: str, config: PipelineConfig | None = None) -> FastAPI:
     """Build an app that opens/closes its own pipeline via lifespan."""
 
     @asynccontextmanager
@@ -114,6 +114,7 @@ def _attach(app: FastAPI, pipeline: RAGPipeline) -> None:
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
+
 
 def _register_routes(app: FastAPI) -> None:
     # Handlers read app.state lazily so they work whether state was set eagerly
@@ -184,9 +185,7 @@ def _register_routes(app: FastAPI) -> None:
 
     @app.post("/diff", summary="Diff two query executions")
     async def diff(req: DiffRequest) -> dict[str, Any]:
-        report = await app.state.comparator.compare(
-            req.left_query_id, req.right_query_id
-        )
+        report = await app.state.comparator.compare(req.left_query_id, req.right_query_id)
         return report.to_dict()
 
     @app.get(
@@ -226,9 +225,7 @@ def _register_routes(app: FastAPI) -> None:
             try:
                 et = ET(event_type)
             except ValueError:
-                raise HTTPException(
-                    status_code=400, detail=f"Unknown event_type: {event_type!r}"
-                )
+                raise HTTPException(status_code=400, detail=f"Unknown event_type: {event_type!r}")
             events = await store.get_by_type(et, since=since, until=until, limit=limit)
         else:
             events = await store.get_range(since=since, until=until, limit=limit)
@@ -258,9 +255,13 @@ def _register_routes(app: FastAPI) -> None:
         if req.contains:
             keyword = req.contains.lower()
             predicate = lambda answer: keyword in answer.lower()  # noqa: E731
-        else:
+        elif req.not_contains:
             keyword = req.not_contains.lower()
             predicate = lambda answer: keyword not in answer.lower()  # noqa: E731
+        else:
+            raise HTTPException(
+                status_code=400, detail="Provide contains or not_contains as the predicate."
+            )
 
         from rag_timetravel.bisect.engine import BisectEngine
 
@@ -289,4 +290,5 @@ def _register_routes(app: FastAPI) -> None:
     @app.get("/ui", summary="Web UI Dashboard", response_class=HTMLResponse)
     async def ui() -> HTMLResponse:
         from rag_timetravel.api.ui_html import UI_HTML
+
         return HTMLResponse(content=UI_HTML)

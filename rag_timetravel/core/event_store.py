@@ -160,10 +160,7 @@ class EventStore:
             params.append(until)
 
         params.append(limit)
-        sql = (
-            f"SELECT * FROM events WHERE {' AND '.join(conditions)} "
-            f"ORDER BY timestamp LIMIT ?"
-        )
+        sql = f"SELECT * FROM events WHERE {' AND '.join(conditions)} ORDER BY timestamp LIMIT ?"
         async with self._db.execute(sql, params) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_event(r) for r in rows]
@@ -246,9 +243,7 @@ class EventStore:
         return dict(row) if row else None
 
     async def list_snapshots(self) -> list[dict[str, Any]]:
-        async with self._db.execute(
-            "SELECT * FROM snapshots ORDER BY timestamp DESC"
-        ) as cursor:
+        async with self._db.execute("SELECT * FROM snapshots ORDER BY timestamp DESC") as cursor:
             rows = await cursor.fetchall()
         return [dict(r) for r in rows]
 
@@ -261,9 +256,7 @@ class EventStore:
 
     # ── Config helpers ─────────────────────────────────────────────────────────
 
-    async def save_config(
-        self, config_id: str, timestamp: float, config_json: str
-    ) -> None:
+    async def save_config(self, config_id: str, timestamp: float, config_json: str) -> None:
         await self._db.execute(
             """
             INSERT OR REPLACE INTO pipeline_configs (config_id, timestamp, config_json)

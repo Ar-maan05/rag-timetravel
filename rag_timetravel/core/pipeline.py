@@ -57,6 +57,7 @@ litellm.suppress_debug_info = True
 @dataclass
 class QueryResult:
     """The full result of a single RAG query."""
+
     query_id: str
     query_text: str
     answer: str
@@ -159,9 +160,7 @@ class RAGPipeline:
         t_start = time.time()
 
         # ── 1. QueryReceived ───────────────────────────────────────────────────
-        await self._store.append(
-            query_received(query_id, text, self._config.config_id)
-        )
+        await self._store.append(query_received(query_id, text, self._config.config_id))
 
         # ── 2. Retrieval ───────────────────────────────────────────────────────
         t_ret = time.time()
@@ -260,6 +259,7 @@ class RAGPipeline:
 
 
 # ── Prompt helpers ─────────────────────────────────────────────────────────────
+
 
 def _assemble_context(chunks: list[ChunkResult]) -> str:
     """Join retrieved chunks into a numbered context block."""

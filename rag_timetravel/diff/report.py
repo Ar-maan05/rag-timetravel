@@ -31,20 +31,21 @@ def render_html(report: DiffReport) -> str:
     )
 
     added = "".join(f"<li class='added'>+ {escape(c)}</li>" for c in report.chunks_added)
-    removed = "".join(
-        f"<li class='removed'>- {escape(c)}</li>" for c in report.chunks_removed
-    )
+    removed = "".join(f"<li class='removed'>- {escape(c)}</li>" for c in report.chunks_removed)
     if not added and not removed:
         chunk_changes = "<li class='muted'>No chunks added or removed.</li>"
     else:
         chunk_changes = added + removed
 
-    deltas = "".join(
-        f"<tr><td class='mono'>{escape(d.chunk_id)}</td>"
-        f"<td>{d.left_score:.4f}</td><td>{d.right_score:.4f}</td>"
-        f"<td class='{_delta_class(d.delta)}'>{d.delta:+.4f}</td></tr>"
-        for d in sorted(report.chunk_deltas, key=lambda d: abs(d.delta), reverse=True)
-    ) or "<tr><td colspan='4' class='muted'>No shared chunks.</td></tr>"
+    deltas = (
+        "".join(
+            f"<tr><td class='mono'>{escape(d.chunk_id)}</td>"
+            f"<td>{d.left_score:.4f}</td><td>{d.right_score:.4f}</td>"
+            f"<td class='{_delta_class(d.delta)}'>{d.delta:+.4f}</td></tr>"
+            for d in sorted(report.chunk_deltas, key=lambda d: abs(d.delta), reverse=True)
+        )
+        or "<tr><td colspan='4' class='muted'>No shared chunks.</td></tr>"
+    )
 
     lat_class = _delta_class(report.latency_delta_ms, invert=True)
 

@@ -171,8 +171,7 @@ class PostgresEventStore:
 
         params.append(limit)
         sql = (
-            f"SELECT * FROM events WHERE {' AND '.join(conditions)} "
-            f"ORDER BY timestamp LIMIT ${idx}"
+            f"SELECT * FROM events WHERE {' AND '.join(conditions)} ORDER BY timestamp LIMIT ${idx}"
         )
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(sql, *params)
@@ -208,9 +207,7 @@ class PostgresEventStore:
 
     async def get_event(self, event_id: str) -> Event | None:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT * FROM events WHERE event_id = $1", event_id
-            )
+            row = await conn.fetchrow("SELECT * FROM events WHERE event_id = $1", event_id)
         return _row_to_event(row) if row else None
 
     # Snapshot helpers ----------------------------------------------------
@@ -263,16 +260,12 @@ class PostgresEventStore:
 
     async def get_snapshot(self, snapshot_id: str) -> dict[str, Any] | None:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT * FROM snapshots WHERE snapshot_id = $1", snapshot_id
-            )
+            row = await conn.fetchrow("SELECT * FROM snapshots WHERE snapshot_id = $1", snapshot_id)
         return dict(row) if row else None
 
     # Config helpers ------------------------------------------------------
 
-    async def save_config(
-        self, config_id: str, timestamp: float, config_json: str
-    ) -> None:
+    async def save_config(self, config_id: str, timestamp: float, config_json: str) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute(
                 """

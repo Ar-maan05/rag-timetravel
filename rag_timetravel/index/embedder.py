@@ -164,6 +164,7 @@ def get_embedder(model_name: str) -> Embedder:
     """
     if model_name.startswith("openai/"):
         import os
+
         return OpenAICompatibleEmbedder(
             model=model_name.split("/", 1)[1],
             base_url="https://api.openai.com/v1",
