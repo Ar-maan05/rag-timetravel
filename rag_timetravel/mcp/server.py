@@ -25,10 +25,10 @@ def create_mcp_server(project_path: str) -> Any:
             "Install it with: pip install 'rag-timetravel[mcp]'"
         ) from exc
 
+    from contextlib import asynccontextmanager
+
     from rag_timetravel.core.config import PipelineConfig
     from rag_timetravel.core.pipeline import RAGPipeline
-
-    mcp = FastMCP("rag-timetravel")
 
     _pipeline: RAGPipeline | None = None
 
@@ -38,12 +38,17 @@ def create_mcp_server(project_path: str) -> Any:
             _pipeline = await RAGPipeline.create(project_path, PipelineConfig())
         return _pipeline
 
-    @mcp.on_shutdown()
-    async def shutdown():
-        nonlocal _pipeline
-        if _pipeline is not None:
-            await _pipeline.aclose()
-            _pipeline = None
+    @asynccontextmanager
+    async def app_lifespan(server: FastMCP):
+        try:
+            yield
+        finally:
+            nonlocal _pipeline
+            if _pipeline is not None:
+                await _pipeline.aclose()
+                _pipeline = None
+
+    mcp = FastMCP("rag-timetravel", lifespan=app_lifespan)
 
     @mcp.tool()
     async def ingest(source: str, text: str) -> str:

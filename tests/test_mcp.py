@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 
-def test_mcp_server_creation(tmp_path):
+async def test_mcp_server_creation(tmp_path):
     try:
         import mcp  # noqa: F401
     except ImportError:
@@ -25,6 +25,6 @@ def test_mcp_server_creation(tmp_path):
     assert mcp_server.name == "rag-timetravel"
 
     # Verify that the registered tools are correct
-    tools = {t.name for t in mcp_server.list_tools()}
+    tools = {t.name for t in await mcp_server.list_tools()}
     expected_tools = {"ingest", "query", "replay", "diff", "take_snapshot", "bisect"}
     assert expected_tools.issubset(tools)

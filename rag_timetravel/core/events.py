@@ -24,11 +24,19 @@ Index events (not tied to a query):
 
 from __future__ import annotations
 
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum
 from typing import Any
+
+if sys.version_info >= (3, 11):
+    from enum import StrEnum
+else:
+    # Fallback for Python 3.10
+    class StrEnum(str, Enum):
+        pass
 
 
 class EventType(StrEnum):
