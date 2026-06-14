@@ -1,9 +1,6 @@
 # rag-timetravel
 
-[![CI](https://github.com/Ar-maan05/rag-timetravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Ar-maan05/rag-timetravel/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/pypi/v/rag-timetravel.svg)](https://pypi.org/project/rag-timetravel/)
-[![Python versions](https://img.shields.io/pypi/pyversions/rag-timetravel.svg)](https://pypi.org/project/rag-timetravel/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![CI](https://github.com/Ar-maan05/rag-timetravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Ar-maan05/rag-timetravel/actions/workflows/ci.yml) [![PyPI version](https://img.shields.io/pypi/v/rag-timetravel.svg)](https://pypi.org/project/rag-timetravel/) [![Python versions](https://img.shields.io/pypi/pyversions/rag-timetravel.svg)](https://pypi.org/project/rag-timetravel/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 Time-travel debugging for the RAG retrieval layer, built on LanceDB's native dataset versioning.
 
