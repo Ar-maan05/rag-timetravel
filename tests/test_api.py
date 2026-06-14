@@ -111,3 +111,62 @@ async def test_snapshots_and_events(client):
 
     r = await client.get("/events", params={"event_type": "bogus.type"})
     assert r.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_ui_endpoints(client):
+    r = await client.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "rag-timetravel Dashboard" in r.text
+
+    r = await client.get("/ui")
+    assert r.status_code == 200
+    assert "rag-timetravel Dashboard" in r.text
+
+
+@pytest.mark.asyncio
+async def test_bisect_endpoint(client):
+    # Ingest document and take snapshots
+    await client.post("/ingest", json={"source": "a.txt", "text": "The refund window is 30 days."})
+    await client.post("/snapshot", json={"label": "snap-1"})
+
+    await client.post("/ingest", json={"source": "b.txt", "text": "No returns or refunds are available."})
+    await client.post("/snapshot", json={"label": "snap-2"})
+
+    # Test bad request validation
+    r = await client.post("/bisect", json={"query_text": "refund policy"})
+    assert r.status_code == 400
+
+    r = await client.post("/bisect", json={"query_text": "refund policy", "contains": "yes", "not_contains": "no"})
+    assert r.status_code == 400
+
+    # Test bisection execution
+    async def _fake_acompletion(model, messages, **kwargs):
+        prompt = messages[0]["content"]
+        if "No returns" in prompt:
+            choice = MagicMock()
+            choice.message.content = "no policy"
+            resp = MagicMock()
+            resp.choices = [choice]
+            resp.usage.prompt_tokens = 7
+            resp.usage.completion_tokens = 3
+            return resp
+        else:
+            choice = MagicMock()
+            choice.message.content = "yes refund policy"
+            resp = MagicMock()
+            resp.choices = [choice]
+            resp.usage.prompt_tokens = 7
+            resp.usage.completion_tokens = 3
+            return resp
+
+    with patch("litellm.acompletion", side_effect=_fake_acompletion):
+        r = await client.post(
+            "/bisect",
+            json={"query_text": "What is the policy?", "contains": "refund", "top_k": 2},
+        )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["found"] is True
+    assert len(body["steps"]) == 2

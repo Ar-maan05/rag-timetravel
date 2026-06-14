@@ -6,17 +6,19 @@ Command-line interface for rag-timetravel.
 
 Commands
 --------
-    rag-timetravel ingest     <file_or_dir>     Ingest documents
-    rag-timetravel snapshot   [--label TEXT]    Take an index snapshot
-    rag-timetravel query      <text>            Run a query
-    rag-timetravel replay     --query-id UUID   Replay a past query
-    rag-timetravel replay     --text TEXT       Replay at a timestamp
+    rag-timetravel ingest     <file_or_dir>       Ingest documents
+    rag-timetravel snapshot   [--label TEXT]      Take an index snapshot
+    rag-timetravel query      <text>              Run a query
+    rag-timetravel replay     --query-id UUID     Replay a past query
+    rag-timetravel replay     --text TEXT         Replay at a timestamp
                               --as-of DATETIME
-    rag-timetravel diff       --left UUID       Diff two queries
+    rag-timetravel diff       --left UUID         Diff two queries
                               --right UUID
-    rag-timetravel trace      --query-id UUID   Show event trace
-    rag-timetravel snapshots                    List snapshots
-    rag-timetravel serve      [--port INT]      Start the API server
+    rag-timetravel trace      --query-id UUID     Show event trace
+    rag-timetravel snapshots                      List snapshots
+    rag-timetravel bisect     --text TEXT         Binary-search snapshots
+                              --contains KEYWORD
+    rag-timetravel serve      [--port INT]        Start the API server
 """
 
 from __future__ import annotations
@@ -291,6 +293,78 @@ def list_snapshots(
     _run(_list())
 
 
+# ── bisect ────────────────────────────────────────────────────────────────────
+
+@app.command()
+def bisect(
+    text: str = typer.Option(..., "--text", "-t", help="Query text to bisect"),
+    contains: str | None = typer.Option(
+        None, "--contains", help="Predicate: answer must contain this substring (case-insensitive)"
+    ),
+    not_contains: str | None = typer.Option(
+        None, "--not-contains", help="Predicate: answer must NOT contain this substring"
+    ),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    top_k: int | None = typer.Option(None, "--top-k", "-k"),
+    show_steps: bool = typer.Option(False, "--steps", help="Print each bisect step"),
+):
+    """Binary-search snapshots to find when a query answer changed.
+
+    Provide exactly one of --contains or --not-contains as the predicate.
+    The bisect finds the first snapshot where the predicate flips.
+    """
+
+    async def _bisect():
+        from rag_timetravel.bisect.engine import BisectEngine
+
+        if not contains and not not_contains:
+            console.print("[red]Provide --contains or --not-contains as the predicate.[/red]")
+            raise typer.Exit(1)
+        if contains and not_contains:
+            console.print("[red]Provide only one of --contains or --not-contains.[/red]")
+            raise typer.Exit(1)
+
+        if contains:
+            keyword = contains.lower()
+            predicate = lambda answer: keyword in answer.lower()  # noqa: E731
+            predicate_desc = f"answer contains {contains!r}"
+        else:
+            keyword = not_contains.lower()
+            predicate = lambda answer: keyword not in answer.lower()  # noqa: E731
+            predicate_desc = f"answer does NOT contain {not_contains!r}"
+
+        console.print(f"[bold]Bisecting:[/bold] {text!r}")
+        console.print(f"[bold]Predicate:[/bold] {predicate_desc}")
+        console.print("")
+
+        async with _open_pipeline(project) as pipeline:
+            engine = BisectEngine(pipeline)
+            result = await engine.bisect(text, predicate, top_k=top_k)
+
+        if show_steps:
+            for i, step in enumerate(result.steps, 1):
+                icon = "[green]GOOD[/green]" if step.predicate_result else "[red]BAD[/red]"
+                console.print(
+                    f"  Step {i}: {step.snapshot_id[:8]}... "
+                    f"v{step.lancedb_version} {icon}"
+                )
+            console.print("")
+
+        if not result.found:
+            console.print(
+                "[yellow]No transition found: predicate was the same across all snapshots.[/yellow]"
+            )
+            console.print(f"[dim]Snapshots checked: {result.snapshots_checked}[/dim]")
+            return
+
+        console.print("[bold green]Transition found![/bold green]")
+        console.print(f"  Last GOOD snapshot: [green]{result.good_snapshot_id}[/green]")
+        console.print(f"  First BAD snapshot: [red]{result.bad_snapshot_id}[/red]")
+        console.print(f"  Snapshots checked:  {result.snapshots_checked}")
+
+    _run(_bisect())
+
+
 # ── serve ──────────────────────────────────────────────────────────────────────
 
 @app.command()
@@ -314,6 +388,27 @@ def serve(
     console.print(f"[dim]Docs:    http://{host}:{port}/docs[/dim]")
 
     uvicorn.run(app_obj, host=host, port=port, log_level="warning")
+
+
+# ── mcp ────────────────────────────────────────────────────────────────────────
+
+@app.command()
+def mcp(
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+):
+    """Start the MCP server using FastMCP."""
+    from rag_timetravel.mcp.server import create_mcp_server
+
+    console.print("[green]Starting rag-timetravel MCP server...[/green]")
+    console.print(f"[dim]Project: {project}[/dim]")
+
+    try:
+        mcp_server = create_mcp_server(project)
+    except ImportError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+
+    mcp_server.run()
 
 
 # ── helpers ────────────────────────────────────────────────────────────────────

@@ -62,6 +62,13 @@ class SnapshotRequest(BaseModel):
     label: str | None = None
 
 
+class BisectRequest(BaseModel):
+    query_text: str
+    contains: str | None = None
+    not_contains: str | None = None
+    top_k: int | None = None
+
+
 # ── App factories ────────────────────────────────────────────────────────────
 
 def create_app(pipeline: RAGPipeline) -> FastAPI:
@@ -236,3 +243,50 @@ def _register_routes(app: FastAPI) -> None:
             "event_count": str(event_count),
             "model": app.state.pipeline.config.model,
         }
+
+    @app.post("/bisect", summary="Binary search snapshots to locate when an answer changed")
+    async def bisect(req: BisectRequest) -> dict[str, Any]:
+        if not req.contains and not req.not_contains:
+            raise HTTPException(
+                status_code=400, detail="Provide contains or not_contains as the predicate."
+            )
+        if req.contains and req.not_contains:
+            raise HTTPException(
+                status_code=400, detail="Provide only one of contains or not_contains."
+            )
+
+        if req.contains:
+            keyword = req.contains.lower()
+            predicate = lambda answer: keyword in answer.lower()  # noqa: E731
+        else:
+            keyword = req.not_contains.lower()
+            predicate = lambda answer: keyword not in answer.lower()  # noqa: E731
+
+        from rag_timetravel.bisect.engine import BisectEngine
+
+        engine = BisectEngine(app.state.pipeline)
+        result = await engine.bisect(req.query_text, predicate, top_k=req.top_k)
+
+        return {
+            "query_text": result.query_text,
+            "found": result.found,
+            "pivot_snapshot_id": result.pivot_snapshot_id,
+            "good_snapshot_id": result.good_snapshot_id,
+            "bad_snapshot_id": result.bad_snapshot_id,
+            "snapshots_checked": result.snapshots_checked,
+            "steps": [
+                {
+                    "snapshot_id": s.snapshot_id,
+                    "lancedb_version": s.lancedb_version,
+                    "answer": s.answer,
+                    "predicate_result": s.predicate_result,
+                }
+                for s in result.steps
+            ],
+        }
+
+    @app.get("/", summary="Web UI Dashboard", response_class=HTMLResponse)
+    @app.get("/ui", summary="Web UI Dashboard", response_class=HTMLResponse)
+    async def ui() -> HTMLResponse:
+        from rag_timetravel.api.ui_html import UI_HTML
+        return HTMLResponse(content=UI_HTML)

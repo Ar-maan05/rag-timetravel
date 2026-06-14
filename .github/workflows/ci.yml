@@ -6,46 +6,57 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Set up uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
+          enable-cache: true
 
       - name: Install dependencies
-        run: |
-          pip install -e ".[dev]"
+        run: uv sync --all-extras --dev
 
-      - name: Lint (ruff)
-        run: ruff check rag_timetravel/
+      - name: Lint (ruff check)
+        run: uv run ruff check rag_timetravel/
+
+      - name: Format check (ruff format)
+        run: uv run ruff format --check rag_timetravel/
 
       - name: Type check (mypy)
-        run: mypy rag_timetravel/ --ignore-missing-imports
-        continue-on-error: true   # non-blocking until type stubs are complete
+        run: uv run mypy rag_timetravel/ --ignore-missing-imports
+        continue-on-error: true  # non-blocking until type stubs are complete
 
       - name: Run tests (fast only, no GPU/LLM)
-        run: pytest tests/ -m "not slow" --tb=short -q
-
-  publish:
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release:')
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install hatch
-      - run: hatch build
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
+        run: uv run pytest tests/ -m "not slow" --tb=short -q
+        env:
+          RAG_TEST_POSTGRES_URL: postgresql://postgres@localhost:5432/postgres
