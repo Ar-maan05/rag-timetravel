@@ -1,0 +1,113 @@
+"""
+tests/test_api.py
+~~~~~~~~~~~~~~~~~
+
+API integration tests driving the FastAPI app in-process with httpx's
+ASGITransport. LLM calls are mocked; embeddings use a deterministic stub.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from rag_timetravel.api.server import create_app
+from rag_timetravel.core.config import PipelineConfig
+from rag_timetravel.core.pipeline import RAGPipeline
+
+
+class MockEmbedder:
+    @property
+    def dim(self) -> int:
+        return 4
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [[float(hash(t) % 100) / 100, 0.1, 0.2, 0.3] for t in texts]
+
+
+def _mock_llm(answer: str):
+    choice = MagicMock()
+    choice.message.content = answer
+    resp = MagicMock()
+    resp.choices = [choice]
+    resp.usage.prompt_tokens = 7
+    resp.usage.completion_tokens = 3
+    return resp
+
+
+@pytest_asyncio.fixture
+async def client(tmp_path):
+    config = PipelineConfig(auto_snapshot_every=0)
+    pipeline = await RAGPipeline.create(str(tmp_path), config, embedder=MockEmbedder())
+    app = create_app(pipeline)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+    await pipeline.aclose()
+
+
+@pytest.mark.asyncio
+async def test_health(client):
+    r = await client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_ingest_query_and_trace(client):
+    r = await client.post("/ingest", json={"source": "a.txt", "text": "alpha beta gamma"})
+    assert r.status_code == 200
+
+    with patch("litellm.acompletion", new=AsyncMock(return_value=_mock_llm("hi"))):
+        r = await client.post("/query", json={"text": "what?", "top_k": 1})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["answer"] == "hi"
+    qid = body["query_id"]
+
+    r = await client.get(f"/query/{qid}")
+    assert r.status_code == 200
+    assert len(r.json()["events"]) == 5
+
+    r = await client.get("/query/does-not-exist")
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_diff_json_and_html(client):
+    await client.post("/ingest", json={"source": "a.txt", "text": "shared content here"})
+    with patch("litellm.acompletion", new=AsyncMock(return_value=_mock_llm("answer one"))):
+        q1 = (await client.post("/query", json={"text": "q"})).json()["query_id"]
+    with patch("litellm.acompletion", new=AsyncMock(return_value=_mock_llm("answer two"))):
+        q2 = (await client.post("/query", json={"text": "q"})).json()["query_id"]
+
+    r = await client.post("/diff", json={"left_query_id": q1, "right_query_id": q2})
+    assert r.status_code == 200
+    assert "answer_similarity" in r.json()
+
+    r = await client.get(f"/diff/{q1}/{q2}/html")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "rag-timetravel diff" in r.text
+    assert "answer one" in r.text and "answer two" in r.text
+
+
+@pytest.mark.asyncio
+async def test_snapshots_and_events(client):
+    await client.post("/ingest", json={"source": "a.txt", "text": "content for snapshot"})
+    r = await client.post("/snapshot", json={"label": "manual"})
+    assert r.status_code == 200
+    assert r.json()["label"] == "manual"
+
+    r = await client.get("/snapshots")
+    assert len(r.json()["snapshots"]) == 1
+
+    r = await client.get("/events", params={"event_type": "document.ingested"})
+    assert r.status_code == 200
+    assert r.json()["count"] == 1
+
+    r = await client.get("/events", params={"event_type": "bogus.type"})
+    assert r.status_code == 400
