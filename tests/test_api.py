@@ -175,3 +175,66 @@ async def test_bisect_endpoint(client):
     body = r.json()
     assert body["found"] is True
     assert len(body["steps"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_lineage_and_snapshot_diff_endpoints(client, tmp_path):
+    await client.post("/ingest", json={"source": "a.txt", "text": "alpha content"})
+    s1 = (await client.post("/snapshot", json={"label": "s1"})).json()
+    with patch("litellm.acompletion", new=AsyncMock(return_value=_mock_llm("a1"))):
+        q1 = (await client.post("/query", json={"text": "alpha"})).json()["query_id"]
+
+    await client.post("/ingest", json={"source": "a.txt", "text": "alpha changed content"})
+    s2 = (await client.post("/snapshot", json={"label": "s2"})).json()
+    with patch("litellm.acompletion", new=AsyncMock(return_value=_mock_llm("a2"))):
+        q2 = (await client.post("/query", json={"text": "alpha"})).json()["query_id"]
+
+    r = await client.get(f"/lineage/{q1}/{q2}")
+    assert r.status_code == 200
+    assert "entries" in r.json()
+
+    r = await client.get(f"/snapshots/{s1['snapshot_id']}/{s2['snapshot_id']}/diff")
+    assert r.status_code == 200
+    assert "chunks_added" in r.json()
+
+
+@pytest.mark.asyncio
+async def test_drift_endpoint(client):
+    await client.post("/ingest", json={"source": "a.txt", "text": "stable vectors here"})
+    s1 = (await client.post("/snapshot", json={})).json()
+    await client.post("/ingest", json={"source": "b.txt", "text": "other content"})
+    s2 = (await client.post("/snapshot", json={})).json()
+
+    r = await client.get(
+        f"/drift/{s1['snapshot_id']}/{s2['snapshot_id']}",
+        params={"threshold": 0.5},
+    )
+    assert r.status_code == 200
+    assert "sources" in r.json()
+
+
+@pytest.mark.asyncio
+async def test_regression_run_endpoint(client, tmp_path):
+    from rag_timetravel.regression.suite import GoldenQuery, GoldenSuite
+
+    await client.post("/ingest", json={"source": "a.txt", "text": "alpha beta gamma"})
+    suite_path = tmp_path / "golden.json"
+    GoldenSuite(
+        queries=[
+            GoldenQuery(
+                text="alpha",
+                expected_sources=["a.txt"],
+                top_k=2,
+            )
+        ],
+        embedder_model="test",
+    ).save(suite_path)
+
+    r = await client.post(
+        "/regression/run",
+        json={"suite_path": str(suite_path), "threshold": 0.8},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["exit_code"] == 0
+    assert "rows" in body

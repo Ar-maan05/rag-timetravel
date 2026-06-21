@@ -307,6 +307,105 @@ class PostgresEventStore:
             )
         return row[0] if row else 0
 
+    # Retention (opt-in admin operations) -----------------------------------
+
+    async def prune_events(
+        self,
+        before: float,
+        keep_query_ids: set[str] | None = None,
+    ) -> int:
+        async with self._pool.acquire() as conn:
+            if keep_query_ids:
+                result = await conn.execute(
+                    """
+                    DELETE FROM events
+                    WHERE timestamp < $1
+                      AND (query_id IS NULL OR NOT (query_id = ANY($2::text[])))
+                    """,
+                    before,
+                    list(keep_query_ids),
+                )
+            else:
+                result = await conn.execute(
+                    "DELETE FROM events WHERE timestamp < $1",
+                    before,
+                )
+        return _parse_delete_count(result)
+
+    async def delete_events_by_types(self, event_types: list[str]) -> int:
+        if not event_types:
+            return 0
+        async with self._pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM events WHERE event_type = ANY($1::text[])",
+                event_types,
+            )
+        return _parse_delete_count(result)
+
+    async def count_events_by_types(self, event_types: list[str]) -> int:
+        if not event_types:
+            return 0
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT COUNT(*) FROM events WHERE event_type = ANY($1::text[])",
+                event_types,
+            )
+        return row[0] if row else 0
+
+    async def count_events_before(
+        self,
+        before: float,
+        keep_query_ids: set[str] | None = None,
+    ) -> int:
+        async with self._pool.acquire() as conn:
+            if keep_query_ids:
+                row = await conn.fetchrow(
+                    """
+                    SELECT COUNT(*) FROM events
+                    WHERE timestamp < $1
+                      AND (query_id IS NULL OR NOT (query_id = ANY($2::text[])))
+                    """,
+                    before,
+                    list(keep_query_ids),
+                )
+            else:
+                row = await conn.fetchrow(
+                    "SELECT COUNT(*) FROM events WHERE timestamp < $1",
+                    before,
+                )
+        return row[0] if row else 0
+
+    async def list_query_ids(self) -> set[str]:
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT DISTINCT query_id FROM events WHERE query_id IS NOT NULL"
+            )
+        return {r["query_id"] for r in rows}
+
+    async def prune_snapshots(self, keep_last: int) -> list[int]:
+        snaps = await self.list_snapshots()
+        if len(snaps) <= keep_last:
+            return []
+        to_prune = snaps[keep_last:]
+        pruned_versions = [s["lancedb_version"] for s in to_prune]
+        async with self._pool.acquire() as conn:
+            for s in to_prune:
+                await conn.execute(
+                    "DELETE FROM snapshots WHERE snapshot_id = $1",
+                    s["snapshot_id"],
+                )
+        return pruned_versions
+
+    async def count_snapshots_beyond(self, keep_last: int) -> int:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT COUNT(*) FROM snapshots")
+        total = row[0] if row else 0
+        return max(0, total - keep_last)
+
+    async def vacuum(self) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute("VACUUM")
+
 
 def _row_to_event(row: asyncpg.Record) -> Event:
     payload = row["payload"]
@@ -320,3 +419,14 @@ def _row_to_event(row: asyncpg.Record) -> Event:
         query_id=row["query_id"],
         payload=payload,
     )
+
+
+def _parse_delete_count(result: str) -> int:
+    """Parse asyncpg DELETE result string like 'DELETE 5'."""
+    parts = result.split()
+    if len(parts) == 2 and parts[0] == "DELETE":
+        try:
+            return int(parts[1])
+        except ValueError:
+            return 0
+    return 0

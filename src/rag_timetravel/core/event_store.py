@@ -291,6 +291,101 @@ class EventStore:
             row = await cursor.fetchone()
         return row[0] if row else 0
 
+    # ── Retention (opt-in admin operations) ────────────────────────────────────
+
+    async def prune_events(
+        self,
+        before: float,
+        keep_query_ids: set[str] | None = None,
+    ) -> int:
+        """Delete events older than `before`, optionally preserving query traces."""
+        if keep_query_ids:
+            placeholders = ",".join("?" for _ in keep_query_ids)
+            sql = f"""
+                DELETE FROM events
+                WHERE timestamp < ?
+                  AND (query_id IS NULL OR query_id NOT IN ({placeholders}))
+            """
+            params: list[Any] = [before, *keep_query_ids]
+        else:
+            sql = "DELETE FROM events WHERE timestamp < ?"
+            params = [before]
+        async with self._db.execute(sql, params) as cursor:
+            deleted = cursor.rowcount
+        await self._db.commit()
+        return deleted if deleted is not None else 0
+
+    async def delete_events_by_types(self, event_types: list[str]) -> int:
+        if not event_types:
+            return 0
+        placeholders = ",".join("?" for _ in event_types)
+        sql = f"DELETE FROM events WHERE event_type IN ({placeholders})"
+        async with self._db.execute(sql, event_types) as cursor:
+            deleted = cursor.rowcount
+        await self._db.commit()
+        return deleted if deleted is not None else 0
+
+    async def count_events_by_types(self, event_types: list[str]) -> int:
+        if not event_types:
+            return 0
+        placeholders = ",".join("?" for _ in event_types)
+        sql = f"SELECT COUNT(*) FROM events WHERE event_type IN ({placeholders})"
+        async with self._db.execute(sql, event_types) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row else 0
+
+    async def count_events_before(
+        self,
+        before: float,
+        keep_query_ids: set[str] | None = None,
+    ) -> int:
+        if keep_query_ids:
+            placeholders = ",".join("?" for _ in keep_query_ids)
+            sql = f"""
+                SELECT COUNT(*) FROM events
+                WHERE timestamp < ?
+                  AND (query_id IS NULL OR query_id NOT IN ({placeholders}))
+            """
+            params: list[Any] = [before, *keep_query_ids]
+        else:
+            sql = "SELECT COUNT(*) FROM events WHERE timestamp < ?"
+            params = [before]
+        async with self._db.execute(sql, params) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row else 0
+
+    async def list_query_ids(self) -> set[str]:
+        async with self._db.execute(
+            "SELECT DISTINCT query_id FROM events WHERE query_id IS NOT NULL"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return {r[0] for r in rows}
+
+    async def prune_snapshots(self, keep_last: int) -> list[int]:
+        """Keep the N most recent snapshots; return pruned lancedb versions."""
+        snaps = await self.list_snapshots()
+        if len(snaps) <= keep_last:
+            return []
+        to_prune = snaps[keep_last:]
+        pruned_versions = [s["lancedb_version"] for s in to_prune]
+        for s in to_prune:
+            await self._db.execute(
+                "DELETE FROM snapshots WHERE snapshot_id = ?",
+                (s["snapshot_id"],),
+            )
+        await self._db.commit()
+        return pruned_versions
+
+    async def count_snapshots_beyond(self, keep_last: int) -> int:
+        async with self._db.execute("SELECT COUNT(*) FROM snapshots") as cursor:
+            row = await cursor.fetchone()
+        total = row[0] if row else 0
+        return max(0, total - keep_last)
+
+    async def vacuum(self) -> None:
+        await self._db.execute("VACUUM")
+        await self._db.commit()
+
 
 def _row_to_event(row: aiosqlite.Row) -> Event:
     return Event(

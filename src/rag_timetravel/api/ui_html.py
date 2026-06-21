@@ -613,6 +613,9 @@ UI_HTML = """<!DOCTYPE html>
             <button class="nav-tab" onclick="switchTab('snapshots')">Snapshots & Ingest</button>
             <button class="nav-tab" onclick="switchTab('diff')">Comparator</button>
             <button class="nav-tab" onclick="switchTab('bisect')">Bisect Debugger</button>
+            <button class="nav-tab" onclick="switchTab('snapdiff')">Snapshot Diff</button>
+            <button class="nav-tab" onclick="switchTab('drift')">Drift</button>
+            <button class="nav-tab" onclick="switchTab('regression')">Regression</button>
         </nav>
     </header>
 
@@ -859,6 +862,67 @@ UI_HTML = """<!DOCTYPE html>
                 </div>
             </div>
         </div>
+
+        <!-- Snapshot Diff Tab -->
+        <div id="snapdiff-tab" class="tab-content">
+            <div class="panel">
+                <div class="panel-header"><div class="panel-title">Visual Snapshot Diff</div></div>
+                <div class="detail-content">
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label>Snapshot A</label>
+                            <select id="snapdiff-a"></select>
+                        </div>
+                        <div class="form-group">
+                            <label>Snapshot B</label>
+                            <select id="snapdiff-b"></select>
+                        </div>
+                    </div>
+                    <button class="btn" onclick="runSnapshotDiff()">Compare Snapshots</button>
+                    <div id="snapdiff-result" style="margin-top: 1rem;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Drift Tab -->
+        <div id="drift-tab" class="tab-content">
+            <div class="panel">
+                <div class="panel-header"><div class="panel-title">Embedding Drift</div></div>
+                <div class="detail-content">
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label>From Snapshot</label>
+                            <select id="drift-from"></select>
+                        </div>
+                        <div class="form-group">
+                            <label>To Snapshot</label>
+                            <select id="drift-to"></select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Threshold</label>
+                        <input type="number" id="drift-threshold" value="0.9" step="0.05" min="0" max="1">
+                    </div>
+                    <button class="btn" onclick="runDriftScan()">Scan Drift</button>
+                    <div id="drift-result" style="margin-top: 1rem;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Regression Tab -->
+        <div id="regression-tab" class="tab-content">
+            <div class="panel">
+                <div class="panel-header"><div class="panel-title">Golden Query Regression</div></div>
+                <div class="detail-content">
+                    <div class="form-group">
+                        <label>Threshold</label>
+                        <input type="number" id="regression-threshold" value="0.8" step="0.05" min="0" max="1">
+                    </div>
+                    <button class="btn" onclick="runRegression()">Run Regression Suite</button>
+                    <div id="regression-result" style="margin-top: 1rem;"></div>
+                </div>
+            </div>
+        </div>
     </main>
 
     <script>
@@ -880,7 +944,77 @@ UI_HTML = """<!DOCTYPE html>
                 loadSnapshots();
             } else if (tabId === 'diff') {
                 populateDiffDropdowns();
+            } else if (tabId === 'snapdiff' || tabId === 'drift') {
+                populateSnapshotSelects();
             }
+        }
+
+        async function populateSnapshotSelects() {
+            const res = await fetch('/snapshots');
+            const data = await res.json();
+            const ids = ['snapdiff-a', 'snapdiff-b', 'drift-from', 'drift-to'];
+            ids.forEach(id => {
+                const sel = document.getElementById(id);
+                if (!sel) return;
+                sel.innerHTML = '';
+                data.snapshots.forEach(s => {
+                    const opt = document.createElement('option');
+                    opt.value = s.snapshot_id;
+                    opt.textContent = `${s.label || s.snapshot_id.substring(0, 8)} (v${s.lancedb_version})`;
+                    sel.appendChild(opt);
+                });
+            });
+        }
+
+        async function runSnapshotDiff() {
+            const a = document.getElementById('snapdiff-a').value;
+            const b = document.getElementById('snapdiff-b').value;
+            const out = document.getElementById('snapdiff-result');
+            out.innerHTML = 'Loading...';
+            const res = await fetch(`/snapshots/${a}/${b}/diff`);
+            const data = await res.json();
+            out.innerHTML = `
+                <div>Added: ${data.chunks_added.length} | Removed: ${data.chunks_removed.length} |
+                Re-chunked docs: ${data.docs_rechunked.length} | Modified: ${data.chunks_modified.length}</div>
+            `;
+        }
+
+        async function runDriftScan() {
+            const from = document.getElementById('drift-from').value;
+            const to = document.getElementById('drift-to').value;
+            const threshold = document.getElementById('drift-threshold').value;
+            const out = document.getElementById('drift-result');
+            out.innerHTML = 'Scanning...';
+            const res = await fetch(`/drift/${from}/${to}?threshold=${threshold}`);
+            const data = await res.json();
+            if (data.embedder_note) {
+                out.innerHTML = `<div style="color: var(--warning)">${data.embedder_note}</div>`;
+            } else {
+                out.innerHTML = '';
+            }
+            data.sources.forEach(s => {
+                const cos = s.centroid_cosine != null ? s.centroid_cosine.toFixed(3) : 'n/a';
+                const color = s.incomparable ? 'var(--warning)' : (s.centroid_cosine < threshold ? 'var(--danger)' : 'var(--success)');
+                out.innerHTML += `<div style="color:${color}">${s.source}: cosine=${cos} ${s.incomparable_reason || ''}</div>`;
+            });
+            if (!data.sources.length) out.innerHTML += '<div>No drift below threshold.</div>';
+        }
+
+        async function runRegression() {
+            const threshold = document.getElementById('regression-threshold').value;
+            const out = document.getElementById('regression-result');
+            out.innerHTML = 'Running...';
+            const res = await fetch('/regression/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ threshold: parseFloat(threshold) })
+            });
+            const data = await res.json();
+            out.innerHTML = `<div>Exit code: ${data.exit_code} | Passed: ${data.passed}/${data.passed + data.failed}</div>`;
+            data.rows.forEach(r => {
+                const color = r.passed ? 'var(--success)' : 'var(--danger)';
+                out.innerHTML += `<div style="color:${color}">${r.text}: recall=${r.source_recall.toFixed(2)} drift=${r.drift.toFixed(2)}</div>`;
+            });
         }
 
         // Fetch Stats
@@ -961,6 +1095,39 @@ UI_HTML = """<!DOCTYPE html>
 
             const detailContent = document.createElement('div');
             detailContent.className = 'detail-content';
+
+            const steps = [
+                { type: 'query.received', label: 'Received' },
+                { type: 'retrieval.executed', label: 'Retrieval' },
+                { type: 'context.assembled', label: 'Context' },
+                { type: 'generation.executed', label: 'Generation' },
+                { type: 'query.completed', label: 'Done' },
+            ];
+            const byType = {};
+            events.forEach(e => { byType[e.event_type] = e; });
+
+            const pipelineBar = document.createElement('div');
+            pipelineBar.style.cssText = 'display:flex;gap:0.5rem;margin-bottom:1.5rem;flex-wrap:wrap;';
+            steps.forEach((step, i) => {
+                const ev = byType[step.type];
+                const chip = document.createElement('div');
+                chip.style.cssText = 'flex:1;min-width:100px;padding:0.5rem;border-radius:6px;background:var(--bg-secondary);border:1px solid var(--border);text-align:center;font-size:0.75rem;';
+                let latency = '';
+                if (ev && ev.payload) {
+                    if (ev.payload.latency_ms != null) latency = `${ev.payload.latency_ms.toFixed(0)}ms`;
+                    if (ev.payload.total_latency_ms != null) latency = `${ev.payload.total_latency_ms.toFixed(0)}ms`;
+                }
+                chip.innerHTML = `<strong>${step.label}</strong><br><span style="color:var(--text-muted)">${latency || (ev ? 'ok' : '-')}</span>`;
+                pipelineBar.appendChild(chip);
+                if (i < steps.length - 1) {
+                    const arrow = document.createElement('span');
+                    arrow.textContent = '->';
+                    arrow.style.color = 'var(--text-muted)';
+                    arrow.style.alignSelf = 'center';
+                    pipelineBar.appendChild(arrow);
+                }
+            });
+            detailContent.appendChild(pipelineBar);
 
             const timeline = document.createElement('div');
             timeline.className = 'timeline';

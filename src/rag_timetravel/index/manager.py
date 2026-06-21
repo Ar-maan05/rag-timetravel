@@ -64,6 +64,17 @@ class ChunkResult:
     score: float
 
 
+@dataclass
+class ChunkRow:
+    """A chunk row from a full-table scan (optionally with its embedding vector)."""
+
+    chunk_id: str
+    doc_id: str
+    source: str
+    text: str
+    vector: list[float] | None = None
+
+
 class IndexManager:
     """
     Manages the LanceDB vector table and exposes ingest / search / snapshot.
@@ -204,6 +215,14 @@ class IndexManager:
 
         return doc_id
 
+    async def _open_table(self, version: int | None = None) -> lancedb.table.Table:
+        """Return a table handle, optionally pinned to a historical version."""
+        if version is None:
+            return self._table
+        table = await self._db.open_table(self._config.table_name)
+        await table.checkout(version)
+        return table
+
     # ── Search ─────────────────────────────────────────────────────────────────
 
     async def search(
@@ -229,14 +248,7 @@ class IndexManager:
         vectors = await self._embedder.embed([query])
         query_vec = vectors[0]
 
-        if version is None:
-            table = self._table
-        else:
-            # Time-travel: open a *separate* handle pinned to the historical
-            # dataset version via LanceDB's native checkout. We never call
-            # checkout on self._table so concurrent live queries are unaffected.
-            table = await self._db.open_table(self._config.table_name)
-            await table.checkout(version)
+        table = await self._open_table(version)
 
         # Include "_distance" explicitly: newer LanceDB warns that it will stop
         # auto-projecting the score column into selected output.
@@ -257,6 +269,39 @@ class IndexManager:
             )
             for r in results
         ]
+
+    async def list_chunks(
+        self,
+        version: int | None = None,
+        include_vector: bool = False,
+    ) -> list[ChunkRow]:
+        """
+        Scan the full table (optionally at a historical version) and return
+        every chunk's metadata.
+        """
+        table = await self._open_table(version)
+        columns = ["chunk_id", "doc_id", "source", "text"]
+        if include_vector:
+            columns.append("vector")
+
+        rows = await table.query().select(columns).to_list()
+        result: list[ChunkRow] = []
+        for row in rows:
+            vector = None
+            if include_vector:
+                raw = row.get("vector")
+                if raw is not None:
+                    vector = [float(v) for v in raw]
+            result.append(
+                ChunkRow(
+                    chunk_id=row["chunk_id"],
+                    doc_id=row["doc_id"],
+                    source=row["source"],
+                    text=row["text"],
+                    vector=vector,
+                )
+            )
+        return result
 
     # ── Snapshots ──────────────────────────────────────────────────────────────
 
@@ -302,6 +347,7 @@ class IndexManager:
             "vector_count": row_count,
             "timestamp": now,
             "label": label,
+            "pipeline_config_id": self._config.config_id,
         }
 
     async def current_version(self) -> int:

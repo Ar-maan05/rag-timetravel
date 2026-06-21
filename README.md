@@ -166,6 +166,25 @@ rag-timetravel trace --query-id <uuid> --project ./my_project
 # List all snapshots
 rag-timetravel snapshots --project ./my_project
 
+# Capture a golden-query suite, then gate CI on retrieval drift
+rag-timetravel test capture "What is the refund policy?" --project ./my_project
+rag-timetravel test run --project ./my_project --threshold 0.8   # exits non-zero on drift
+
+# Explain why retrieval changed between two query runs (lineage back to ingest)
+rag-timetravel lineage --left <uuid> --right <uuid> --project ./my_project
+
+# Diff the chunk sets between two snapshots
+rag-timetravel snapshot-diff --from <snap_id> --to <snap_id> --project ./my_project
+
+# Detect embedding drift between two snapshots (catches silent model swaps)
+rag-timetravel drift --from <snap_id> --to <snap_id> --threshold 0.9 --project ./my_project
+
+# Compare the same queries across two pipeline configs over one corpus
+rag-timetravel compare-configs --corpus ./docs --config-a a.json --config-b b.json -q "What is X?"
+
+# Apply event-log retention (keep N snapshots, drop events older than a cutoff)
+rag-timetravel prune --max-snapshots 50 --max-age 30d --project ./my_project
+
 # Start the REST API
 rag-timetravel serve --project ./my_project --port 8000
 ```
@@ -187,10 +206,126 @@ rag-timetravel serve --project ./my_project
 | GET | `/diff/{left}/{right}/html` | Rendered HTML diff report |
 | GET | `/snapshots` | List all snapshots |
 | POST | `/snapshot` | Take a manual snapshot |
+| GET | `/snapshots/{a}/{b}/diff` | Chunk-set diff between two snapshots |
+| GET | `/lineage/{left}/{right}` | Explain why retrieval changed, traced back to ingest |
+| GET | `/drift/{a}/{b}` | Embedding drift between two snapshots |
+| POST | `/regression/run` | Run a golden-query suite against the live index |
+| POST | `/compare-configs` | Compare two configs over a corpus |
 | GET | `/events` | Query the raw event log |
 | GET | `/health` | Health check |
+| GET | `/ui` | Web dashboard |
 
 Interactive docs: `http://localhost:8000/docs`
+
+---
+
+## Pipeline features
+
+Beyond replay and diff, rag-timetravel ships six features that turn it from a
+debugging tool into something you wire into a pipeline. All of them reuse the
+same primitives: the event log, LanceDB version pinning, and the retrieval diff.
+
+For a complete, step-by-step deployment and usage guide (CI gating, MCP, the REST
+API, deployment patterns, backup, and troubleshooting), see
+[`docs/production.md`](docs/production.md).
+
+### Regression testing (golden-query CI gate)
+
+Capture a set of golden queries with their expected top-k results, then run them
+against the live index as a CI gate. `test capture` records the current results
+as a baseline (matched on sources, which survive re-chunking, plus chunk ids);
+`test run` re-runs them and computes `recall@k` per query. It exits non-zero when
+any query drifts past `--threshold`, so you can fail a build on retrieval
+regressions.
+
+```python
+from rag_timetravel.regression import RegressionRunner
+
+runner = RegressionRunner(pipeline)
+suite = await runner.capture(["What is the refund policy?"])
+suite.save("golden.json")
+
+report = await runner.run(suite, threshold=0.8)
+print(report.to_text())
+print(report.exit_code)   # 0 pass, 1 drift, 2 usage/IO error
+```
+
+### Lineage tracing (retrieval back to ingest)
+
+Replay tells you *what* changed between two query runs; lineage explains *why*.
+`LineageTracer.explain` diffs the two LanceDB snapshot versions behind the runs,
+then attributes each chunk that entered or dropped out of the top-k to the
+`document.ingested` event for its source, producing statements like "chunk Y
+dropped from top-k because source S was re-ingested at snapshot Z".
+
+```python
+from rag_timetravel.lineage import LineageTracer
+
+tracer = LineageTracer(pipeline)
+report = await tracer.explain(left_query_id, right_query_id)
+print(report.to_text())
+```
+
+### Embedding drift detection
+
+Track the same source document's embeddings across snapshots and surface cosine
+drift, catching silent regressions when someone swaps the embedder model or
+re-runs ingestion. Drift is computed on each source's centroid vector (robust to
+re-chunking); a dimension change between configs is reported as incomparable, and
+a changed `embedder_model` is flagged automatically.
+
+```python
+from rag_timetravel.drift import EmbeddingDriftDetector
+
+detector = EmbeddingDriftDetector(pipeline)
+report = await detector.scan(version_a, version_b, threshold=0.9)
+for s in report.sources:
+    print(s.source, s.centroid_cosine)
+```
+
+### Web dashboard
+
+`rag-timetravel serve` exposes a server-rendered dashboard at `/ui` for browsing
+query event traces, taking snapshots, running the comparator, and bisecting,
+plus visual snapshot diffs and a drift view backed by the endpoints above. No
+build step or frontend toolchain is required.
+
+### Event-log retention and compaction
+
+The event log is append-only and grows unbounded. A `RetentionPolicy` lets you
+keep the N most recent snapshots and drop events past an age cutoff (replay
+events are compacted first). `RetentionScheduler` runs the policy in the
+background on an interval, mirroring the snapshot scheduler.
+
+```python
+from rag_timetravel.core.retention import RetentionPolicy, apply_retention
+
+policy = RetentionPolicy(max_snapshots=50, max_event_age_seconds=30 * 86400)
+result = await apply_retention(pipeline.store, policy)
+print(result.to_dict())
+```
+
+Pruning snapshot metadata removes the time-travel pointer; it does not delete the
+underlying LanceDB dataset versions, so retained snapshots stay replayable.
+
+### Cross-config comparison
+
+Answer "should I switch embedding model or chunk size?" with evidence.
+`compare_configs` ingests the same corpus under two `PipelineConfig`s, runs your
+queries against each, and diffs the results with the existing comparator.
+
+```python
+from rag_timetravel.compare import compare_configs
+from rag_timetravel.core.config import PipelineConfig
+
+report = await compare_configs(
+    corpus_path="./docs",
+    config_a=PipelineConfig(chunk_size=256),
+    config_b=PipelineConfig(chunk_size=512),
+    queries=["What is the refund policy?"],
+)
+print(report.to_text())
+```
 
 ---
 
@@ -298,11 +433,15 @@ mypy src/rag_timetravel/
 - [x] `bisect` command: binary search across snapshots to find when an answer changed
 - [x] Web UI for browsing event traces
 - [x] MCP server wrapper
+- [x] Regression testing: golden-query suites with a drift-gated `test run` exit code
+- [x] Lineage tracing: attribute retrieval changes back to the ingest that caused them
+- [x] Embedding drift detection across re-indexing
+- [x] Event-log retention and compaction (`RetentionPolicy` + scheduler)
+- [x] Cross-config comparison over a shared corpus
 
 ### Future Explorations
 
 - [ ] **Advanced Retrieval Replay:** Hybrid search (vector + BM25) and re-ranker versioning
-- [ ] **Visual Diffing & Analytics:** Ingested document diffs and embedding drift visualization
 - [ ] **Cloud Storage Backends:** Support LanceDB checkouts directly from S3/GCS
 - [ ] **Observability Integrations:** Export time-travel traces to OpenTelemetry, Langfuse, or Phoenix
 

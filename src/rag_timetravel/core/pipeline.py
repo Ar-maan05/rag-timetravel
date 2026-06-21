@@ -235,6 +235,16 @@ class RAGPipeline:
         """Manually trigger an index snapshot."""
         return await self._index.take_snapshot(label=label)
 
+    async def update_config(self, config: PipelineConfig) -> None:
+        """Persist and activate a new pipeline configuration."""
+        self._config = config
+        self._index._config = config
+        await self._store.save_config(
+            config_id=config.config_id,
+            timestamp=time.time(),
+            config_json=config.to_json(),
+        )
+
     async def aclose(self) -> None:
         """Close the event store and release the index handle."""
         await self._index.close()

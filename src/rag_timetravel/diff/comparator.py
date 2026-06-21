@@ -29,11 +29,11 @@ Usage
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from rag_timetravel.core.events import EventType
+from rag_timetravel.diff.metrics import chunk_set_diff, cosine, jaccard
 
 if TYPE_CHECKING:
     from rag_timetravel.core.pipeline import RAGPipeline
@@ -245,9 +245,7 @@ class Comparator:
         left_ids = set(left_chunks)
         right_ids = set(right_chunks)
 
-        chunks_added = list(right_ids - left_ids)
-        chunks_removed = list(left_ids - right_ids)
-        shared_ids = left_ids & right_ids
+        chunks_added, chunks_removed, shared_ids = chunk_set_diff(left_ids, right_ids)
 
         chunk_deltas = [
             ChunkDelta(
@@ -262,7 +260,7 @@ class Comparator:
         answer_similarity = await self._embedding_similarity(left_answer, right_answer)
 
         # Token overlap (Jaccard on word sets)
-        token_overlap = _jaccard(left_answer, right_answer)
+        token_overlap = jaccard(left_answer, right_answer)
 
         return DiffReport(
             query_text=query_text or "",
@@ -285,24 +283,7 @@ class Comparator:
             return 0.0
         try:
             vecs = await self._index._embedder.embed([a, b])
-            return float(_cosine(vecs[0], vecs[1]))
+            return float(cosine(vecs[0], vecs[1]))
         except Exception:
             # Fall back gracefully if embedding fails
-            return _jaccard(a, b)
-
-
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(x * x for x in b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
-def _jaccard(a: str, b: str) -> float:
-    set_a = set(a.lower().split())
-    set_b = set(b.lower().split())
-    if not set_a and not set_b:
-        return 1.0
-    return len(set_a & set_b) / len(set_a | set_b)
+            return jaccard(a, b)

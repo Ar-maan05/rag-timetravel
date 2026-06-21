@@ -72,14 +72,11 @@ def ingest(
     """Ingest a file or directory of text documents."""
 
     async def _ingest():
+        from rag_timetravel.cli.ingest_utils import collect_text_files
+
         p = Path(path)
-        if p.is_file():
-            files = [p]
-        elif p.is_dir():
-            pattern = "**/*.txt" if recursive else "*.txt"
-            files = list(p.glob(pattern))
-            files += list(p.glob("**/*.md" if recursive else "*.md"))
-        else:
+        files = collect_text_files(p, recursive=recursive)
+        if not p.is_file() and not p.is_dir():
             console.print(f"[red]Path not found: {path}[/red]")
             raise typer.Exit(1)
 
@@ -418,6 +415,235 @@ def mcp(
         raise typer.Exit(1)
 
     mcp_server.run()
+
+
+# ── regression test subcommands ────────────────────────────────────────────────
+
+test_app = typer.Typer(help="Golden query regression testing")
+app.add_typer(test_app, name="test")
+
+
+@test_app.command("capture")
+def test_capture(
+    queries: list[str] = typer.Argument(..., help="Query texts to capture as golden baseline"),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    suite: str | None = typer.Option(
+        None, "--suite", help="Path to golden.json (default: project/golden.json)"
+    ),
+    top_k: int | None = typer.Option(None, "--top-k", "-k"),
+):
+    """Capture current retrieval results as a golden query suite."""
+
+    async def _capture():
+        from rag_timetravel.regression.runner import RegressionRunner
+
+        suite_path = suite or str(Path(project) / "golden.json")
+        async with _open_pipeline(project) as pipeline:
+            runner = RegressionRunner(pipeline)
+            golden = await runner.capture(queries, top_k=top_k)
+            golden.save(suite_path)
+        console.print(f"[green]Captured {len(queries)} golden query(s) to {suite_path}[/green]")
+
+    _run(_capture())
+
+
+@test_app.command("run")
+def test_run(
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    suite: str | None = typer.Option(None, "--suite"),
+    threshold: float = typer.Option(0.8, "--threshold", "-t"),
+):
+    """Run golden queries against the live index; exit non-zero on drift."""
+
+    async def _run_suite():
+        from rag_timetravel.regression.runner import RegressionRunner
+        from rag_timetravel.regression.suite import GoldenSuite
+
+        suite_path = suite or str(Path(project) / "golden.json")
+        if not Path(suite_path).exists():
+            console.print(f"[red]Suite not found: {suite_path}[/red]")
+            raise typer.Exit(2)
+
+        golden = GoldenSuite.load(suite_path)
+        async with _open_pipeline(project) as pipeline:
+            runner = RegressionRunner(pipeline)
+            report = await runner.run(golden, threshold=threshold)
+
+        console.print(report.to_text())
+        raise typer.Exit(report.exit_code)
+
+    _run(_run_suite())
+
+
+# ── lineage ────────────────────────────────────────────────────────────────────
+
+
+@app.command()
+def lineage(
+    left: str = typer.Option(..., "--left", "-l"),
+    right: str = typer.Option(..., "--right", "-r"),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+):
+    """Explain why retrieval changed between two query runs."""
+
+    async def _lineage():
+        from rag_timetravel.lineage.tracer import LineageTracer
+
+        async with _open_pipeline(project) as pipeline:
+            tracer = LineageTracer(pipeline)
+            report = await tracer.explain(left, right)
+        console.print(report.to_text())
+
+    _run(_lineage())
+
+
+@app.command(name="snapshot-diff")
+def snapshot_diff(
+    from_snap: str = typer.Option(..., "--from", help="Left snapshot id"),
+    to_snap: str = typer.Option(..., "--to", help="Right snapshot id"),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+):
+    """Diff chunk sets between two snapshots."""
+
+    async def _snap_diff():
+        from rag_timetravel.lineage.tracer import LineageTracer
+
+        async with _open_pipeline(project) as pipeline:
+            store = pipeline.store
+            snap_a = await store.get_snapshot(from_snap)
+            snap_b = await store.get_snapshot(to_snap)
+            if not snap_a or not snap_b:
+                console.print("[red]Snapshot not found[/red]")
+                raise typer.Exit(2)
+            tracer = LineageTracer(pipeline)
+            diff = await tracer.diff_snapshots(
+                snap_a["lancedb_version"],
+                snap_b["lancedb_version"],
+            )
+        d = diff.to_dict()
+        console.print(
+            f"[bold]Snapshot diff v{snap_a['lancedb_version']} -> "
+            f"v{snap_b['lancedb_version']}[/bold]"
+        )
+        console.print(f"  Chunks added:     {len(d['chunks_added'])}")
+        console.print(f"  Chunks removed:   {len(d['chunks_removed'])}")
+        console.print(f"  Docs re-chunked:  {len(d['docs_rechunked'])}")
+        console.print(f"  Chunks modified:  {len(d['chunks_modified'])}")
+
+    _run(_snap_diff())
+
+
+# ── drift ──────────────────────────────────────────────────────────────────────
+
+
+@app.command()
+def drift(
+    from_snap: str = typer.Option(..., "--from"),
+    to_snap: str = typer.Option(..., "--to"),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    source: str | None = typer.Option(None, "--source", "-s"),
+    threshold: float = typer.Option(0.9, "--threshold", "-t"),
+):
+    """Detect embedding drift between two snapshots."""
+
+    async def _drift():
+        from rag_timetravel.drift.detector import EmbeddingDriftDetector
+
+        async with _open_pipeline(project) as pipeline:
+            store = pipeline.store
+            snap_a = await store.get_snapshot(from_snap)
+            snap_b = await store.get_snapshot(to_snap)
+            if not snap_a or not snap_b:
+                console.print("[red]Snapshot not found[/red]")
+                raise typer.Exit(2)
+            detector = EmbeddingDriftDetector(pipeline)
+            va = snap_a["lancedb_version"]
+            vb = snap_b["lancedb_version"]
+            if source:
+                sd = await detector.drift_for_source(source, va, vb, snap_a, snap_b)
+                console.print(str(sd.to_dict()))
+            else:
+                report = await detector.scan(va, vb, threshold, snap_a, snap_b)
+                if report.embedder_note:
+                    console.print(f"[yellow]{report.embedder_note}[/yellow]")
+                for sd in report.sources:
+                    cos = sd.centroid_cosine
+                    cos_str = f"{cos:.3f}" if cos is not None else "n/a"
+                    console.print(
+                        f"  {sd.source}: centroid_cosine={cos_str} {sd.incomparable_reason}"
+                    )
+
+    _run(_drift())
+
+
+# ── prune ──────────────────────────────────────────────────────────────────────
+
+
+def _parse_duration(value: str) -> float:
+    """Parse duration like 30d, 24h, 3600s into seconds."""
+    value = value.strip().lower()
+    if value.endswith("d"):
+        return float(value[:-1]) * 86400
+    if value.endswith("h"):
+        return float(value[:-1]) * 3600
+    if value.endswith("s"):
+        return float(value[:-1])
+    return float(value)
+
+
+@app.command()
+def prune(
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    max_snapshots: int | None = typer.Option(None, "--max-snapshots"),
+    max_age: str | None = typer.Option(None, "--max-age", help="e.g. 30d, 24h, 3600s"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+):
+    """Apply event-log retention (opt-in admin operation)."""
+
+    async def _prune():
+        from rag_timetravel.core.retention import RetentionPolicy, apply_retention
+
+        age_seconds = _parse_duration(max_age) if max_age else None
+        policy = RetentionPolicy(
+            max_snapshots=max_snapshots or 50,
+            max_event_age_seconds=age_seconds,
+        )
+        async with _open_pipeline(project) as pipeline:
+            before_count = await pipeline.store.count()
+            result = await apply_retention(pipeline.store, policy, dry_run=dry_run)
+            after_count = await pipeline.store.count() if not dry_run else before_count
+
+        mode = "dry-run" if dry_run else "applied"
+        console.print(f"[bold]Retention {mode}[/bold]")
+        console.print(f"  Events before: {before_count}")
+        console.print(f"  Events after:  {after_count}")
+        console.print(result.to_dict())
+
+    _run(_prune())
+
+
+# ── compare-configs ────────────────────────────────────────────────────────────
+
+
+@app.command(name="compare-configs")
+def compare_configs_cmd(
+    corpus: str = typer.Option(..., "--corpus"),
+    config_a: str = typer.Option(..., "--config-a", help="Path to config A JSON"),
+    config_b: str = typer.Option(..., "--config-b", help="Path to config B JSON"),
+    query: list[str] = typer.Option(..., "--query", "-q"),
+):
+    """Compare two pipeline configs over the same corpus."""
+
+    async def _compare():
+        from rag_timetravel.compare.config_compare import compare_configs
+        from rag_timetravel.core.config import PipelineConfig
+
+        cfg_a = PipelineConfig.from_json(Path(config_a).read_text(encoding="utf-8"))
+        cfg_b = PipelineConfig.from_json(Path(config_b).read_text(encoding="utf-8"))
+        report = await compare_configs(corpus, cfg_a, cfg_b, list(query))
+        console.print(report.to_text())
+
+    _run(_compare())
 
 
 # ── helpers ────────────────────────────────────────────────────────────────────

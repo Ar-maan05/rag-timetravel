@@ -234,3 +234,36 @@ async def test_pg_event_round_trip_all_types(pg_store):
     stored_types = {e.event_type for e in all_events}
     expected_types = {e.event_type for e in events}
     assert stored_types == expected_types
+
+
+@pytest.mark.asyncio
+async def test_pg_retention_prune(pg_store):
+    import time
+
+    from rag_timetravel.core.events import Event, EventType
+    from rag_timetravel.core.retention import RetentionPolicy, apply_retention
+
+    old = Event(
+        event_type=EventType.QUERY_RECEIVED,
+        query_id="old-q",
+        timestamp=time.time() - 100000,
+        payload={"text": "old", "pipeline_config_id": "x"},
+    )
+    await pg_store.append(old)
+
+    for i in range(4):
+        await pg_store.save_snapshot(
+            snapshot_id=f"s-{i}",
+            lancedb_version=i,
+            doc_count=1,
+            vector_count=1,
+            timestamp=time.time() + i,
+            pipeline_config_id="cfg",
+        )
+
+    result = await apply_retention(
+        pg_store,
+        RetentionPolicy(max_snapshots=2, compact_replay_events=False),
+    )
+    assert result.snapshots_pruned == 2
+    assert len(await pg_store.list_snapshots()) == 2

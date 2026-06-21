@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## 1.1.0 - 2026-06-21
+
+Pipeline-grade features that build on the existing event log, LanceDB version
+pinning, and retrieval diff. See `docs/production.md` for the full usage guide.
+
+### Added
+- `IndexManager.list_chunks(version=, include_vector=)`: full-table scan at any
+  historical LanceDB version, returning `ChunkRow`s (used by lineage and drift)
+- `diff/metrics.py`: shared `cosine`, `jaccard`, `chunk_set_diff`, and
+  `recall_at_k` helpers, extracted from the comparator so all features share one
+  implementation
+- Regression testing (`rag_timetravel.regression`): `GoldenQuery` / `GoldenSuite`
+  and `RegressionRunner` (`capture` + `run`); `test capture` and `test run` CLI
+  with a drift-gated exit code, and `POST /regression/run`
+- Lineage tracing (`rag_timetravel.lineage`): `LineageTracer.diff_snapshots` and
+  `explain`, attributing each top-k change to the ingest that caused it;
+  `lineage` and `snapshot-diff` CLI, `GET /lineage/{left}/{right}` and
+  `GET /snapshots/{a}/{b}/diff`
+- Embedding drift detection (`rag_timetravel.drift`): `EmbeddingDriftDetector`
+  with centroid cosine, embedder-swap detection, and dimension-change handling;
+  `drift` CLI and `GET /drift/{a}/{b}`
+- Event-log retention (`rag_timetravel.core.retention`): `RetentionPolicy`,
+  `apply_retention`, and `RetentionScheduler`; new `prune_events`,
+  `delete_events_by_types`, `prune_snapshots`, and `vacuum` on both the SQLite
+  and Postgres stores; `prune` CLI with `--max-snapshots`, `--max-age`,
+  `--dry-run`
+- Cross-config comparison (`rag_timetravel.compare`): `compare_configs` ingests a
+  corpus under two `PipelineConfig`s and diffs the results; `compare-configs` CLI
+  and `POST /compare-configs`
+- Web dashboard extensions: visual snapshot diff and drift views on top of the
+  new endpoints
+- Tests for every new feature (regression, lineage, drift, retention,
+  config-compare) plus `list_chunks` versioning coverage
+
 ## 1.0.0 - 2026-06-14
 
 First stable release. The pipeline, event store (SQLite and PostgreSQL), index

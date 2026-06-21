@@ -70,6 +70,18 @@ class BisectRequest(BaseModel):
     top_k: int | None = None
 
 
+class RegressionRunRequest(BaseModel):
+    suite_path: str | None = None
+    threshold: float = 0.8
+
+
+class CompareConfigsRequest(BaseModel):
+    corpus_path: str
+    config_a_json: str
+    config_b_json: str
+    queries: list[str]
+
+
 # ── App factories ────────────────────────────────────────────────────────────
 
 
@@ -92,6 +104,7 @@ def create_app_for_project(project: str, config: PipelineConfig | None = None) -
     async def lifespan(app: FastAPI):
         pipeline = await RAGPipeline.create(project, config)
         _attach(app, pipeline)
+        app.state.project_path = project
         try:
             yield
         finally:
@@ -285,6 +298,102 @@ def _register_routes(app: FastAPI) -> None:
                 for s in result.steps
             ],
         }
+
+    @app.post("/regression/run", summary="Run golden query regression suite")
+    async def regression_run(req: RegressionRunRequest) -> dict[str, Any]:
+        from rag_timetravel.regression.runner import RegressionRunner
+        from rag_timetravel.regression.suite import GoldenSuite
+
+        suite_path = req.suite_path
+        if suite_path is None:
+            import os
+
+            base = getattr(app.state, "project_path", None) or "."
+            suite_path = os.path.join(base, "golden.json")
+        try:
+            golden = GoldenSuite.load(suite_path)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail=f"Suite not found: {suite_path}")
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        runner = RegressionRunner(app.state.pipeline)
+        report = await runner.run(golden, threshold=req.threshold)
+        return report.to_dict()
+
+    @app.get("/lineage/{left}/{right}", summary="Lineage trace between two queries")
+    async def get_lineage(left: str, right: str) -> dict[str, Any]:
+        from rag_timetravel.lineage.tracer import LineageTracer
+
+        tracer = LineageTracer(app.state.pipeline)
+        try:
+            report = await tracer.explain(left, right)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        return report.to_dict()
+
+    @app.get("/snapshots/{snap_a}/{snap_b}/diff", summary="Diff two snapshots")
+    async def snapshots_diff(snap_a: str, snap_b: str) -> dict[str, Any]:
+        from rag_timetravel.lineage.tracer import LineageTracer
+
+        store = app.state.pipeline.store
+        left = await store.get_snapshot(snap_a)
+        right = await store.get_snapshot(snap_b)
+        if not left or not right:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        tracer = LineageTracer(app.state.pipeline)
+        diff = await tracer.diff_snapshots(
+            left["lancedb_version"],
+            right["lancedb_version"],
+        )
+        return {
+            "snapshot_a": snap_a,
+            "snapshot_b": snap_b,
+            "version_a": left["lancedb_version"],
+            "version_b": right["lancedb_version"],
+            **diff.to_dict(),
+        }
+
+    @app.get("/drift/{snap_a}/{snap_b}", summary="Embedding drift between snapshots")
+    async def get_drift(
+        snap_a: str,
+        snap_b: str,
+        threshold: float = 0.9,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        from rag_timetravel.drift.detector import EmbeddingDriftDetector
+
+        store = app.state.pipeline.store
+        left = await store.get_snapshot(snap_a)
+        right = await store.get_snapshot(snap_b)
+        if not left or not right:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        detector = EmbeddingDriftDetector(app.state.pipeline)
+        va = left["lancedb_version"]
+        vb = right["lancedb_version"]
+        if source:
+            sd = await detector.drift_for_source(source, va, vb, left, right)
+            return sd.to_dict()
+        report = await detector.scan(va, vb, threshold, left, right)
+        return report.to_dict()
+
+    @app.post("/compare-configs", summary="Compare two pipeline configs")
+    async def post_compare_configs(req: CompareConfigsRequest) -> dict[str, Any]:
+        from rag_timetravel.compare.config_compare import compare_configs
+        from rag_timetravel.core.config import PipelineConfig
+
+        cfg_a = PipelineConfig.from_json(req.config_a_json)
+        cfg_b = PipelineConfig.from_json(req.config_b_json)
+        try:
+            report = await compare_configs(
+                req.corpus_path,
+                cfg_a,
+                cfg_b,
+                req.queries,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return report.to_dict()
 
     @app.get("/", summary="Web UI Dashboard", response_class=HTMLResponse)
     @app.get("/ui", summary="Web UI Dashboard", response_class=HTMLResponse)

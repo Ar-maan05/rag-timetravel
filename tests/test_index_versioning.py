@@ -99,3 +99,30 @@ async def test_replay_reproduces_historical_retrieval(tmp_path):
     assert replay.chunks_retrieved[0].source == "alpha.txt"
 
     await pipeline.aclose()
+
+
+@pytest.mark.asyncio
+async def test_list_chunks_at_historical_version(tmp_path):
+    """list_chunks(version=n) returns the row set that existed at version n."""
+    config = PipelineConfig(auto_snapshot_every=0, chunk_size=100, chunk_overlap=0)
+    pipeline = await RAGPipeline.create(str(tmp_path), config, embedder=MockEmbedder())
+    index = pipeline.index
+
+    await pipeline.ingest("alpha.txt", "alpha document content")
+    snap_v1 = await pipeline.take_snapshot(label="v1")
+    v1 = snap_v1["lancedb_version"]
+
+    await pipeline.ingest("beta.txt", "beta document content")
+
+    live = await index.list_chunks()
+    assert len(live) == 2
+
+    historical = await index.list_chunks(version=v1)
+    assert len(historical) == 1
+    assert historical[0].source == "alpha.txt"
+    assert historical[0].vector is None
+
+    with_vectors = await index.list_chunks(version=v1, include_vector=True)
+    assert len(with_vectors[0].vector) == 4
+
+    await pipeline.aclose()
