@@ -134,9 +134,7 @@ class LineageTracer:
             sources_b.setdefault(row.source, set()).add(row.chunk_id)
 
         docs_rechunked = [
-            doc_id
-            for doc_id in set(docs_a) & set(docs_b)
-            if docs_a[doc_id] != docs_b[doc_id]
+            doc_id for doc_id in set(docs_a) & set(docs_b) if docs_a[doc_id] != docs_b[doc_id]
         ]
         for source in set(sources_a) & set(sources_b):
             if sources_a[source] != sources_b[source] and source not in docs_rechunked:

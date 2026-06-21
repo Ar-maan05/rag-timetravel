@@ -26,9 +26,7 @@ class ConfigCompareReport:
     mean_retrieval_overlap: float = 0.0
     mean_answer_similarity: float = 0.0
     mean_latency_delta_ms: float = 0.0
-    note: str = (
-        "Answer embedding similarity uses config_a's embedder (asymmetric by design)."
-    )
+    note: str = "Answer embedding similarity uses config_a's embedder (asymmetric by design)."
 
     def to_dict(self) -> dict:
         return {
@@ -117,9 +115,7 @@ async def compare_configs(
             left_sources = {c.source for c in result_a.chunks}
             right_sources = {c.source for c in result_b.chunks}
             source_union = left_sources | right_sources
-            overlap = (
-                len(left_sources & right_sources) / len(source_union) if source_union else 1.0
-            )
+            overlap = len(left_sources & right_sources) / len(source_union) if source_union else 1.0
             overlaps.append(overlap)
 
             report = await cmp_a._diff(

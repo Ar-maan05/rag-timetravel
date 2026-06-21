@@ -163,9 +163,7 @@ class EmbeddingDriftDetector:
 
         drifted: list[SourceDrift] = []
         for source in common:
-            sd = await self.drift_for_source(
-                source, version_a, version_b, snapshot_a, snapshot_b
-            )
+            sd = await self.drift_for_source(source, version_a, version_b, snapshot_a, snapshot_b)
             if sd.incomparable:
                 drifted.append(sd)
             elif sd.centroid_cosine is not None and sd.centroid_cosine < threshold:

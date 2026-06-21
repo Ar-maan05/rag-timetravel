@@ -38,10 +38,10 @@ DOCS = {
 async def main():
     # Create pipeline (stored in ./demo_project/)
     config = PipelineConfig(
-        model="ollama/gemma3",        # change to "gpt-4o" if you have OpenAI access
+        model="ollama/gemma3",  # change to "gpt-4o" if you have OpenAI access
         embedder_model="all-MiniLM-L6-v2",
         top_k=3,
-        auto_snapshot_every=0,        # manual snapshots only for this demo
+        auto_snapshot_every=0,  # manual snapshots only for this demo
     )
     pipeline = await RAGPipeline.create("./demo_project", config)
     print("Pipeline created.\n")
@@ -69,6 +69,7 @@ async def main():
     trace = await pipeline.get_event_trace(result.query_id)
     for event in trace:
         import datetime
+
         ts = datetime.datetime.fromtimestamp(event["timestamp"]).strftime("%H:%M:%S")
         print(f"  {ts}  {event['event_type']}")
 
