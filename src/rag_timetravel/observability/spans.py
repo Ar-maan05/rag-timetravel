@@ -207,9 +207,7 @@ def to_otlp(spans: list[SpanData], service_name: str = "rag-timetravel") -> dict
     return {
         "resourceSpans": [
             {
-                "resource": {
-                    "attributes": _otlp_attributes({"service.name": service_name})
-                },
+                "resource": {"attributes": _otlp_attributes({"service.name": service_name})},
                 "scopeSpans": [
                     {
                         "scope": {"name": "rag_timetravel", "version": __version__},

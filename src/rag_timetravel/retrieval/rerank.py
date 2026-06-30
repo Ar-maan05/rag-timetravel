@@ -55,9 +55,7 @@ class Reranker(Protocol):
 
     name: str
 
-    def rerank(
-        self, query: str, candidates: list[RerankCandidate]
-    ) -> list[tuple[str, float]]:
+    def rerank(self, query: str, candidates: list[RerankCandidate]) -> list[tuple[str, float]]:
         """Return [(chunk_id, rerank_score), ...] ordered best-first."""
         ...
 
@@ -67,9 +65,7 @@ class IdentityReranker:
 
     name = "none"
 
-    def rerank(
-        self, query: str, candidates: list[RerankCandidate]
-    ) -> list[tuple[str, float]]:
+    def rerank(self, query: str, candidates: list[RerankCandidate]) -> list[tuple[str, float]]:
         return [(c.chunk_id, c.score) for c in candidates]
 
 
@@ -85,9 +81,7 @@ class LexicalOverlapReranker:
 
     name = "lexical-overlap-v1"
 
-    def rerank(
-        self, query: str, candidates: list[RerankCandidate]
-    ) -> list[tuple[str, float]]:
+    def rerank(self, query: str, candidates: list[RerankCandidate]) -> list[tuple[str, float]]:
         q_terms = set(tokenize(query))
         if not q_terms:
             return [(c.chunk_id, c.score) for c in candidates]
@@ -128,9 +122,7 @@ class CrossEncoderReranker:
                 ) from e
             self._model = CrossEncoder(self._model_name)
 
-    def rerank(
-        self, query: str, candidates: list[RerankCandidate]
-    ) -> list[tuple[str, float]]:
+    def rerank(self, query: str, candidates: list[RerankCandidate]) -> list[tuple[str, float]]:
         if not candidates:
             return []
         self._load()
@@ -183,8 +175,7 @@ def get_reranker(name: str | None) -> Reranker:
         return reranker
 
     raise ValueError(
-        f"Unknown reranker {name!r}. Built-ins: {sorted(_REGISTRY)} "
-        "or 'cross-encoder/<model>'."
+        f"Unknown reranker {name!r}. Built-ins: {sorted(_REGISTRY)} or 'cross-encoder/<model>'."
     )
 
 

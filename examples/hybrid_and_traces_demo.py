@@ -61,15 +61,13 @@ async def main():
     config = PipelineConfig(
         model="mock/model",
         top_k=2,
-        retrieval_mode="hybrid",        # fuse vector + BM25
+        retrieval_mode="hybrid",  # fuse vector + BM25
         hybrid_alpha=0.5,
         reranker="lexical-overlap-v1",  # versioned, deterministic reranker
         auto_snapshot_every=0,
         chunk_size=50,
     )
-    pipeline = await RAGPipeline.create(
-        "./hybrid_demo_project", config, embedder=StubEmbedder()
-    )
+    pipeline = await RAGPipeline.create("./hybrid_demo_project", config, embedder=StubEmbedder())
 
     for source, text in DOCS.items():
         await pipeline.ingest(source, text)

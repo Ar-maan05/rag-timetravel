@@ -285,9 +285,7 @@ class IndexManager:
             pool = max(k * 4, 20)
 
         if mode not in ("vector", "bm25", "hybrid"):
-            raise ValueError(
-                f"Unknown retrieval_mode {mode!r}; expected vector, bm25, or hybrid."
-            )
+            raise ValueError(f"Unknown retrieval_mode {mode!r}; expected vector, bm25, or hybrid.")
 
         rerank_active = bool(reranker_name) and reranker_name != "none"
         # When fusing or reranking we need a wider candidate pool than k.
@@ -323,9 +321,7 @@ class IndexManager:
         # ── BM25 (lexical) leg ──────────────────────────────────────────────
         if mode in ("bm25", "hybrid"):
             all_rows = (
-                await table.query()
-                .select(["chunk_id", "doc_id", "source", "text"])
-                .to_list()
+                await table.query().select(["chunk_id", "doc_id", "source", "text"]).to_list()
             )
             corpus = [(row["chunk_id"], row["text"]) for row in all_rows]
             bm25 = BM25(corpus)

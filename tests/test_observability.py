@@ -49,8 +49,13 @@ def _synthetic_query_events(query_id="q1"):
     e1 = query_received(query_id, "what is the refund policy?", "cfg-1")
     object.__setattr__(e1, "timestamp", base)
     e2 = retrieval_executed(
-        query_id, "snap-1", ["c1", "c2"], [0.1, 0.2], latency_ms=12.0,
-        retrieval_mode="hybrid", reranker="lexical-overlap-v1",
+        query_id,
+        "snap-1",
+        ["c1", "c2"],
+        [0.1, 0.2],
+        latency_ms=12.0,
+        retrieval_mode="hybrid",
+        reranker="lexical-overlap-v1",
     )
     object.__setattr__(e2, "timestamp", base + 0.05)
     e3 = generation_executed(query_id, "mock/model", 11, 7, "ok", latency_ms=30.0)
@@ -165,9 +170,7 @@ def test_to_otlp_shape_and_typed_attributes():
 
     # int attributes -> intValue string; chunk_count is an int
     retrieval = next(s for s in otlp_spans if s["name"] == "rag.retrieval")
-    chunk_attr = next(
-        a for a in retrieval["attributes"] if a["key"] == "rag.retrieval.chunk_count"
-    )
+    chunk_attr = next(a for a in retrieval["attributes"] if a["key"] == "rag.retrieval.chunk_count")
     assert chunk_attr["value"] == {"intValue": "2"}
 
 
@@ -195,10 +198,7 @@ async def test_trace_exporter_end_to_end(tmp_path):
 
     exporter = TraceExporter(pipeline)
     payload = await exporter.to_otlp(result.query_id)
-    names = [
-        s["name"]
-        for s in payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
-    ]
+    names = [s["name"] for s in payload["resourceSpans"][0]["scopeSpans"][0]["spans"]]
     assert "rag.query" in names
     assert "rag.retrieval" in names
     assert "rag.generation" in names

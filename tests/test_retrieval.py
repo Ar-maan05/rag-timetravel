@@ -300,8 +300,6 @@ async def test_replay_reproduces_historical_retrieval_mode(tmp_path):
         replayed = await engine.replay(original.query_id)
 
     # Replay event should report the historical bm25 mode, not the live vector one.
-    ret = next(
-        e for e in replayed.events if e.payload.get("retrieval_mode") is not None
-    )
+    ret = next(e for e in replayed.events if e.payload.get("retrieval_mode") is not None)
     assert ret.payload["retrieval_mode"] == "bm25"
     await pipeline.aclose()
