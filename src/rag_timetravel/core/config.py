@@ -54,6 +54,22 @@ class PipelineConfig:
         Set to 0 to disable automatic snapshots.
     table_name:
         Name of the LanceDB table used to store embeddings.
+    retrieval_mode:
+        Retrieval strategy: "vector" (dense ANN, default), "bm25" (lexical
+        keyword scoring), or "hybrid" (reciprocal-rank fusion of both). This is
+        a versioned setting: replay reconstructs whichever mode was active when
+        the original query ran, so you can time-travel across strategy changes.
+    hybrid_alpha:
+        Fusion weight in [0, 1] for "hybrid" mode. 1.0 = pure vector, 0.0 =
+        pure BM25, 0.5 = equal weight. Ignored for non-hybrid modes.
+    reranker:
+        Name of a versioned reranker applied to the candidate pool before the
+        final top-k cut. "none" disables reranking. Built-ins live in
+        ``rag_timetravel.retrieval.rerank``.
+    candidate_pool:
+        How many candidates to retrieve before fusion/reranking. 0 means
+        "auto" (max(top_k * 4, 20)). Larger pools give reranking more to work
+        with at the cost of more scoring.
     """
 
     config_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -64,6 +80,10 @@ class PipelineConfig:
     chunk_overlap: int = 64
     auto_snapshot_every: int = 10
     table_name: str = "documents"
+    retrieval_mode: str = "vector"
+    hybrid_alpha: float = 0.5
+    reranker: str = "none"
+    candidate_pool: int = 0
 
     def to_json(self) -> str:
         return json.dumps(
@@ -76,6 +96,10 @@ class PipelineConfig:
                 "chunk_overlap": self.chunk_overlap,
                 "auto_snapshot_every": self.auto_snapshot_every,
                 "table_name": self.table_name,
+                "retrieval_mode": self.retrieval_mode,
+                "hybrid_alpha": self.hybrid_alpha,
+                "reranker": self.reranker,
+                "candidate_pool": self.candidate_pool,
             }
         )
 

@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## 1.2.0 - 2026-06-30
+
+Closes out the "Future Explorations" roadmap: advanced retrieval replay, cloud
+index storage, and observability export. All three build on the existing
+event log + LanceDB version pinning so time-travel (replay / diff / bisect)
+works across the new dimensions too.
+
+### Added
+- Advanced retrieval (`rag_timetravel.retrieval`): `retrieval_mode` config knob
+  with `vector` (default), `bm25` (dependency-free Okapi BM25), and `hybrid`
+  (reciprocal-rank fusion, weighted by `hybrid_alpha`). New `BM25`,
+  `reciprocal_rank_fusion`, and a `Reranker` registry
+- Versioned rerankers: `reranker` config knob applied to the candidate pool
+  before the final top-k cut. Built-ins `none`, `lexical-overlap-v1`, and the
+  dynamic `cross-encoder/<model>` (neural reranking via the `[local]` extra).
+  Reranker name + mode are persisted with every snapshot, so `replay`
+  reconstructs the exact retrieval strategy that produced a past answer
+- `RetrievalExecuted` / replay retrieval events now record `retrieval_mode` and
+  `reranker`; `rag-timetravel query` gains `--mode`, `--alpha`, `--reranker`
+- Cloud storage backends (`rag_timetravel.core.storage`): `RAGPipeline.create`
+  and `IndexManager.create` accept `index_uri` (e.g. `s3://`, `gs://`, `az://`)
+  and `storage_options`. Object-store URIs are detected and credentials/region
+  resolved from explicit options merged with the environment. The event log
+  stays local; the index goes to the bucket and checkout/replay work unchanged.
+  CLI honours `RAG_TIMETRAVEL_INDEX_URI`
+- Observability (`rag_timetravel.observability`): `TraceExporter` turns a query
+  (or replay) event log into OpenTelemetry spans. `to_otlp()` returns a
+  dependency-free OTLP/JSON `ExportTraceServiceRequest` for any OTLP/HTTP
+  collector (Phoenix, Langfuse, Jaeger, ...); `export_otel()` emits live spans
+  via the SDK (`[otel]` extra). New `export-traces` CLI and
+  `GET /traces/{query_id}/otlp` endpoint
+- New `otel` optional extra; tests for every new feature (retrieval, fusion,
+  rerankers, storage resolution + cloud passthrough, span construction + OTLP)
+
 ## 1.1.0 - 2026-06-21
 
 Pipeline-grade features that build on the existing event log, LanceDB version

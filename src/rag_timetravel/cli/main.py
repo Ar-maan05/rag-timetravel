@@ -48,12 +48,23 @@ def _run(coro):
 
 
 @asynccontextmanager
-async def _open_pipeline(project: str):
-    """Open a pipeline and guarantee it is closed when the command finishes."""
+async def _open_pipeline(project: str, config=None):
+    """Open a pipeline and guarantee it is closed when the command finishes.
+
+    If ``RAG_TIMETRAVEL_INDEX_URI`` is set (e.g. ``s3://bucket/index``) the
+    LanceDB index is opened from that object store while the event log stays
+    local under ``project``. Credentials are read from the environment.
+    """
+    import os
+
     from rag_timetravel.core.config import PipelineConfig
     from rag_timetravel.core.pipeline import RAGPipeline
 
-    pipeline = await RAGPipeline.create(project, PipelineConfig())
+    pipeline = await RAGPipeline.create(
+        project,
+        config or PipelineConfig(),
+        index_uri=os.environ.get("RAG_TIMETRAVEL_INDEX_URI") or None,
+    )
     try:
         yield pipeline
     finally:
@@ -127,11 +138,30 @@ def query(
     project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
     top_k: int | None = typer.Option(None, "--top-k", "-k", help="Chunks to retrieve"),
     show_chunks: bool = typer.Option(False, "--chunks", "-c", help="Show retrieved chunks"),
+    mode: str | None = typer.Option(
+        None, "--mode", "-m", help="Retrieval mode: vector | bm25 | hybrid"
+    ),
+    reranker: str | None = typer.Option(
+        None, "--reranker", help="Reranker name (e.g. none, lexical-overlap-v1)"
+    ),
+    alpha: float | None = typer.Option(
+        None, "--alpha", help="Hybrid fusion weight in [0,1] (1=vector, 0=bm25)"
+    ),
 ):
     """Run a RAG query and print the answer."""
 
     async def _query():
-        async with _open_pipeline(project) as pipeline:
+        from rag_timetravel.core.config import PipelineConfig
+
+        cfg = PipelineConfig()
+        if mode is not None:
+            cfg.retrieval_mode = mode
+        if reranker is not None:
+            cfg.reranker = reranker
+        if alpha is not None:
+            cfg.hybrid_alpha = alpha
+
+        async with _open_pipeline(project, cfg) as pipeline:
             result = await pipeline.query(text, top_k=top_k)
 
         console.print("\n[bold cyan]Answer[/bold cyan]")
@@ -644,6 +674,60 @@ def compare_configs_cmd(
         console.print(report.to_text())
 
     _run(_compare())
+
+
+# ── export-traces ────────────────────────────────────────────────────────────
+
+
+@app.command(name="export-traces")
+def export_traces(
+    query_id: str = typer.Option(..., "--query-id", "-q", help="query_id or replay_id"),
+    project: str = typer.Option(DEFAULT_PROJECT, "--project", "-p"),
+    out: str | None = typer.Option(
+        None, "--out", "-o", help="Write OTLP/JSON here (default: stdout)"
+    ),
+    otel: bool = typer.Option(
+        False, "--otel", help="Emit live spans via the OpenTelemetry SDK ([otel] extra)"
+    ),
+):
+    """Export a query's event-log trace as OpenTelemetry (OTLP/JSON) spans.
+
+    The OTLP payload can be POSTed to any OTLP/HTTP collector (Phoenix,
+    Langfuse, Jaeger, Tempo, ...). With --otel, spans are emitted through a
+    configured OpenTelemetry SDK instead.
+    """
+
+    async def _export():
+        import json
+
+        from rag_timetravel.observability.exporter import TraceExporter
+
+        async with _open_pipeline(project) as pipeline:
+            exporter = TraceExporter(pipeline)
+            spans = await exporter.spans_for(query_id)
+            if not spans:
+                console.print(f"[red]No events found for {query_id!r}[/red]")
+                raise typer.Exit(1)
+
+            if otel:
+                try:
+                    count = await exporter.export_otel(query_id)
+                except ImportError as e:
+                    console.print(f"[red]{e}[/red]")
+                    raise typer.Exit(1)
+                console.print(f"[green]Emitted {count} span(s) via OpenTelemetry[/green]")
+                return
+
+            payload = await exporter.to_otlp(query_id)
+
+        text = json.dumps(payload, indent=2)
+        if out:
+            Path(out).write_text(text, encoding="utf-8")
+            console.print(f"[green]Wrote OTLP trace ({len(spans)} spans) to {out}[/green]")
+        else:
+            console.print(text)
+
+    _run(_export())
 
 
 # ── helpers ────────────────────────────────────────────────────────────────────

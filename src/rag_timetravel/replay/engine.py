@@ -177,14 +177,9 @@ class ReplayEngine:
             snapshot_id = snapshot["snapshot_id"]
             lancedb_version = snapshot["lancedb_version"]
 
-        # Search the historical index version
-        chunks = await self._index.search(
-            query=query_text,
-            top_k=self._config.top_k,
-            version=lancedb_version if snapshot else None,
-        )
-
-        # Reconstruct the config that was active at that snapshot
+        # Reconstruct the config that was active at that snapshot first, so the
+        # replay reproduces the retrieval *strategy* (mode, fusion weight,
+        # reranker) that was live then, not just the generation model.
         config = self._config
         if snapshot:
             config_dict = await self._store.get_config(snapshot["pipeline_config_id"])
@@ -192,6 +187,17 @@ class ReplayEngine:
                 from rag_timetravel.core.config import PipelineConfig
 
                 config = PipelineConfig.from_dict(config_dict)
+
+        # Search the historical index version with the historical strategy.
+        chunks = await self._index.search(
+            query=query_text,
+            top_k=config.top_k,
+            version=lancedb_version if snapshot else None,
+            retrieval_mode=config.retrieval_mode,
+            hybrid_alpha=config.hybrid_alpha,
+            reranker=config.reranker,
+            candidate_pool=config.candidate_pool,
+        )
 
         # Generate answer with the historical config's model
         context = _assemble_context(chunks)
@@ -226,6 +232,8 @@ class ReplayEngine:
                     "chunk_ids": [c.chunk_id for c in chunks],
                     "scores": [c.score for c in chunks],
                     "snapshot_id": snapshot_id,
+                    "retrieval_mode": config.retrieval_mode,
+                    "reranker": config.reranker,
                 },
             ),
             Event(

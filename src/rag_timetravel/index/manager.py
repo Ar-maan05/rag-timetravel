@@ -47,7 +47,11 @@ from rag_timetravel.core.events import (
     document_ingested,
     index_snapshot_taken,
 )
+from rag_timetravel.core.storage import resolve_storage_options
 from rag_timetravel.index.embedder import Embedder, get_embedder
+from rag_timetravel.retrieval.bm25 import BM25
+from rag_timetravel.retrieval.fusion import reciprocal_rank_fusion
+from rag_timetravel.retrieval.rerank import RerankCandidate, get_reranker
 
 if TYPE_CHECKING:
     from rag_timetravel.core.event_store import EventStore
@@ -105,12 +109,24 @@ class IndexManager:
         config: PipelineConfig,
         store: EventStore,
         embedder: Embedder | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> IndexManager:
-        """Open (or create) the LanceDB table."""
+        """Open (or create) the LanceDB table.
+
+        ``db_path`` may be a local directory or an object-store URI
+        (``s3://``, ``gs://``, ``az://``). For cloud URIs, credentials/region
+        are resolved from ``storage_options`` merged with the environment;
+        time-travel checkout works identically because LanceDB versions the
+        dataset manifests in the bucket.
+        """
         if embedder is None:
             embedder = get_embedder(config.embedder_model)
 
-        db = await lancedb.connect_async(db_path)
+        resolved_options = resolve_storage_options(db_path, storage_options)
+        if resolved_options is not None:
+            db = await lancedb.connect_async(db_path, storage_options=resolved_options)
+        else:
+            db = await lancedb.connect_async(db_path)
 
         schema = pa.schema(
             [
@@ -230,9 +246,13 @@ class IndexManager:
         query: str,
         top_k: int | None = None,
         version: int | None = None,
+        retrieval_mode: str | None = None,
+        hybrid_alpha: float | None = None,
+        reranker: str | None = None,
+        candidate_pool: int | None = None,
     ) -> list[ChunkResult]:
         """
-        Embed `query` and return the top-k most similar chunks.
+        Retrieve the top-k chunks for `query` using the configured strategy.
 
         Parameters
         ----------
@@ -243,32 +263,121 @@ class IndexManager:
         version:
             If provided, search against this LanceDB table version instead of
             the latest. Used by the ReplayEngine.
+        retrieval_mode:
+            "vector", "bm25", or "hybrid". Defaults to config.retrieval_mode.
+            The ReplayEngine passes the historical config's value so replays
+            reproduce the strategy that was active at the time.
+        hybrid_alpha:
+            Vector/BM25 fusion weight for hybrid mode. Defaults to config.
+        reranker:
+            Reranker name applied to the candidate pool. Defaults to config.
+        candidate_pool:
+            Candidates to retrieve before fusion/reranking. Defaults to config
+            (0 -> auto: max(top_k * 4, 20)).
         """
-        k = top_k or self._config.top_k
-        vectors = await self._embedder.embed([query])
-        query_vec = vectors[0]
+        cfg = self._config
+        k = top_k or cfg.top_k
+        mode = (retrieval_mode or cfg.retrieval_mode or "vector").lower()
+        alpha = cfg.hybrid_alpha if hybrid_alpha is None else hybrid_alpha
+        reranker_name = cfg.reranker if reranker is None else reranker
+        pool = cfg.candidate_pool if candidate_pool is None else candidate_pool
+        if pool <= 0:
+            pool = max(k * 4, 20)
+
+        if mode not in ("vector", "bm25", "hybrid"):
+            raise ValueError(
+                f"Unknown retrieval_mode {mode!r}; expected vector, bm25, or hybrid."
+            )
+
+        rerank_active = bool(reranker_name) and reranker_name != "none"
+        # When fusing or reranking we need a wider candidate pool than k.
+        fetch = pool if (mode == "hybrid" or rerank_active) else k
 
         table = await self._open_table(version)
+        rows_by_id: dict[str, dict] = {}
+        vector_ranked: list[str] = []
+        bm25_ranked: list[str] = []
 
-        # Include "_distance" explicitly: newer LanceDB warns that it will stop
-        # auto-projecting the score column into selected output.
-        results = (
-            await table.vector_search(query_vec)
-            .limit(k)
-            .select(["chunk_id", "doc_id", "source", "text", "_distance"])
-            .to_list()
-        )
-
-        return [
-            ChunkResult(
-                chunk_id=r["chunk_id"],
-                doc_id=r["doc_id"],
-                source=r["source"],
-                text=r["text"],
-                score=float(r.get("_distance", 0.0)),
+        # ── Vector leg ──────────────────────────────────────────────────────
+        if mode in ("vector", "hybrid"):
+            query_vec = (await self._embedder.embed([query]))[0]
+            # Include "_distance" explicitly: newer LanceDB warns that it will
+            # stop auto-projecting the score column into selected output.
+            results = (
+                await table.vector_search(query_vec)
+                .limit(fetch)
+                .select(["chunk_id", "doc_id", "source", "text", "_distance"])
+                .to_list()
             )
-            for r in results
-        ]
+            for r in results:
+                cid = r["chunk_id"]
+                rows_by_id[cid] = {
+                    "chunk_id": cid,
+                    "doc_id": r["doc_id"],
+                    "source": r["source"],
+                    "text": r["text"],
+                    "vscore": float(r.get("_distance", 0.0)),
+                }
+                vector_ranked.append(cid)
+
+        # ── BM25 (lexical) leg ──────────────────────────────────────────────
+        if mode in ("bm25", "hybrid"):
+            all_rows = (
+                await table.query()
+                .select(["chunk_id", "doc_id", "source", "text"])
+                .to_list()
+            )
+            corpus = [(row["chunk_id"], row["text"]) for row in all_rows]
+            bm25 = BM25(corpus)
+            scored = bm25.search(query, limit=fetch)
+            row_lookup = {row["chunk_id"]: row for row in all_rows}
+            for cid, s in scored:
+                if cid not in rows_by_id:
+                    row = row_lookup[cid]
+                    rows_by_id[cid] = {
+                        "chunk_id": cid,
+                        "doc_id": row["doc_id"],
+                        "source": row["source"],
+                        "text": row["text"],
+                    }
+                rows_by_id[cid]["bm25score"] = s
+                bm25_ranked.append(cid)
+
+        # ── Fuse / order ────────────────────────────────────────────────────
+        if mode == "vector":
+            ordered = [(cid, rows_by_id[cid]["vscore"]) for cid in vector_ranked]
+        elif mode == "bm25":
+            ordered = [(cid, rows_by_id[cid]["bm25score"]) for cid in bm25_ranked]
+        else:  # hybrid
+            ordered = reciprocal_rank_fusion(vector_ranked, bm25_ranked, alpha=alpha)
+
+        # ── Rerank ──────────────────────────────────────────────────────────
+        if rerank_active:
+            reranker_impl = get_reranker(reranker_name)
+            candidates = [
+                RerankCandidate(
+                    chunk_id=cid,
+                    text=rows_by_id[cid]["text"],
+                    score=score,
+                )
+                for cid, score in ordered[:pool]
+            ]
+            ordered = reranker_impl.rerank(query, candidates)
+
+        # ── Final top-k ─────────────────────────────────────────────────────
+        out: list[ChunkResult] = []
+        for cid, score in ordered[:k]:
+            row = rows_by_id[cid]
+            out.append(
+                ChunkResult(
+                    chunk_id=cid,
+                    doc_id=row["doc_id"],
+                    source=row["source"],
+                    text=row["text"],
+                    score=float(score),
+                )
+            )
+        return out
 
     async def list_chunks(
         self,

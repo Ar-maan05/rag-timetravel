@@ -80,11 +80,15 @@ The base install is lightweight. The default `PipelineConfig` uses a local
 optional extra:
 
 ```bash
-pip install 'rag-timetravel[local]'    # local embeddings via sentence-transformers
+pip install 'rag-timetravel[local]'    # local embeddings + cross-encoder rerankers
 ```
 
 If you use an OpenAI-compatible embedder instead (`embedder_model="openai/..."`
 or `"ollama/..."`), the base install is all you need.
+
+Other optional extras: `postgres` (PostgreSQL event store), `mcp` (MCP server),
+`otel` (live OpenTelemetry span export; the OTLP/JSON export path needs no
+extra). Combine them, e.g. `pip install 'rag-timetravel[local,otel]'`.
 
 **Requirements:** Python 3.11+
 
@@ -327,6 +331,81 @@ report = await compare_configs(
 print(report.to_text())
 ```
 
+### Hybrid retrieval and versioned rerankers
+
+Retrieval strategy is part of the pipeline's versioned config, so a switch from
+dense vector search to hybrid (or a reranker upgrade) is something you can
+replay, diff, and bisect across, not just a silent behaviour change.
+
+- `retrieval_mode`: `"vector"` (dense ANN, default), `"bm25"` (a built-in,
+  dependency-free lexical scorer), or `"hybrid"` (reciprocal-rank fusion of
+  both, tuned by `hybrid_alpha`).
+- `reranker`: a named, versioned reranker applied to the candidate pool before
+  the final top-k cut. Built-ins: `none`, `lexical-overlap-v1`, and
+  `cross-encoder/<model>` (real neural reranking via the `[local]` extra).
+
+```python
+from rag_timetravel import PipelineConfig
+
+config = PipelineConfig(
+    retrieval_mode="hybrid",        # vector | bm25 | hybrid
+    hybrid_alpha=0.5,               # 1.0 = pure vector, 0.0 = pure BM25
+    reranker="lexical-overlap-v1",  # or "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    candidate_pool=20,              # candidates before fusion/rerank (0 = auto)
+)
+```
+
+```bash
+# Ad-hoc from the CLI, no config file needed:
+rag-timetravel query "refund policy" --mode hybrid --alpha 0.4 --reranker lexical-overlap-v1
+```
+
+Because the reranker name and mode are persisted with every snapshot, a
+`replay` reconstructs the exact strategy that produced a past answer.
+
+### Cloud storage backends (S3 / GCS / Azure)
+
+Point the LanceDB index at an object store while keeping the event log local.
+Time-travel works unchanged: LanceDB versions the dataset manifests in the
+bucket, so `checkout` / `replay` resolve a historical version straight from the
+cloud.
+
+```python
+pipeline = await RAGPipeline.create(
+    "./project",                         # events.db stays here
+    index_uri="s3://my-bucket/rag-index",  # index lives in the bucket
+)
+```
+
+Credentials and region come from `storage_options` (passed explicitly) merged
+with the standard environment variables (`AWS_*`, `GOOGLE_*`, `AZURE_*`). From
+the CLI, set `RAG_TIMETRAVEL_INDEX_URI` and every command targets the cloud
+index transparently.
+
+### Observability: export traces to OpenTelemetry
+
+Every query already records a precise, timestamped trace in the event log. Ship
+it to any OTLP/HTTP collector (Phoenix, Langfuse, Jaeger, Tempo, ...) as
+OpenTelemetry spans.
+
+```python
+from rag_timetravel.observability import TraceExporter
+
+exporter = TraceExporter(pipeline)
+otlp = await exporter.to_otlp(query_id)   # dependency-free OTLP/JSON dict
+# POST otlp to your collector's /v1/traces, or:
+await exporter.export_otel(query_id)      # live SDK export ([otel] extra)
+```
+
+```bash
+rag-timetravel export-traces --query-id <id> --out trace.json
+```
+
+The OTLP payload contains a root `rag.query` span with `rag.retrieval` and
+`rag.generation` children, carrying retrieval mode, reranker, token counts, and
+per-phase latency. Replays produce the same span shape, so originals and
+replays are directly comparable in a tracing UI.
+
 ---
 
 ## Configuration
@@ -342,6 +421,10 @@ config = PipelineConfig(
     chunk_overlap=64,                     # word overlap between chunks
     auto_snapshot_every=10,               # snapshot after every N docs (0=off)
     table_name="documents",               # LanceDB table name
+    retrieval_mode="vector",              # vector | bm25 | hybrid
+    hybrid_alpha=0.5,                     # vector/BM25 fusion weight (hybrid)
+    reranker="none",                      # versioned reranker name
+    candidate_pool=0,                     # candidates before rerank (0=auto)
 )
 ```
 
@@ -385,7 +468,7 @@ my_project/
     └── documents.lance/
 ```
 
-The event store and index are self-contained in a single directory. Copy or rsync the directory to back up the full history.
+The event store and index are self-contained in a single directory. Copy or rsync the directory to back up the full history. With `index_uri` (or `RAG_TIMETRAVEL_INDEX_URI`), the `lancedb/` index instead lives on an object store while `events.db` stays local.
 
 ---
 
@@ -438,12 +521,14 @@ mypy src/rag_timetravel/
 - [x] Embedding drift detection across re-indexing
 - [x] Event-log retention and compaction (`RetentionPolicy` + scheduler)
 - [x] Cross-config comparison over a shared corpus
+- [x] Advanced retrieval replay: hybrid search (vector + BM25) and versioned rerankers
+- [x] Cloud storage backends: open the LanceDB index directly from S3/GCS/Azure
+- [x] Observability: export time-travel traces as OpenTelemetry/OTLP spans
 
 ### Future Explorations
 
-- [ ] **Advanced Retrieval Replay:** Hybrid search (vector + BM25) and re-ranker versioning
-- [ ] **Cloud Storage Backends:** Support LanceDB checkouts directly from S3/GCS
-- [ ] **Observability Integrations:** Export time-travel traces to OpenTelemetry, Langfuse, or Phoenix
+- [ ] **Streaming ingestion:** incremental snapshots on a live document feed
+- [ ] **Multi-index federation:** replay a query across several indexes at once
 
 ---
 

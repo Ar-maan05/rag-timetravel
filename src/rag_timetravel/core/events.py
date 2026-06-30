@@ -128,6 +128,8 @@ def retrieval_executed(
     chunk_ids: list[str],
     scores: list[float],
     latency_ms: float,
+    retrieval_mode: str = "vector",
+    reranker: str = "none",
 ) -> Event:
     return Event(
         event_type=EventType.RETRIEVAL_EXECUTED,
@@ -137,6 +139,8 @@ def retrieval_executed(
             "chunk_ids": chunk_ids,
             "scores": scores,
             "latency_ms": latency_ms,
+            "retrieval_mode": retrieval_mode,
+            "reranker": reranker,
         },
     )
 

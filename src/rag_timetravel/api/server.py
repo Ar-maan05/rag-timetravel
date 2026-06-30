@@ -395,6 +395,16 @@ def _register_routes(app: FastAPI) -> None:
             raise HTTPException(status_code=400, detail=str(e))
         return report.to_dict()
 
+    @app.get("/traces/{query_id}/otlp", summary="Export a query trace as OTLP/JSON")
+    async def export_trace_otlp(query_id: str) -> dict[str, Any]:
+        from rag_timetravel.observability.exporter import TraceExporter
+
+        exporter = TraceExporter(app.state.pipeline)
+        spans = await exporter.spans_for(query_id)
+        if not spans:
+            raise HTTPException(status_code=404, detail=f"query_id {query_id!r} not found")
+        return await exporter.to_otlp(query_id)
+
     @app.get("/", summary="Web UI Dashboard", response_class=HTMLResponse)
     @app.get("/ui", summary="Web UI Dashboard", response_class=HTMLResponse)
     async def ui() -> HTMLResponse:

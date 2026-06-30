@@ -489,6 +489,113 @@ Run it on a schedule (cron, a scheduled CI job, or the in-process
 
 ---
 
+## 13a. Feature: hybrid retrieval and versioned rerankers
+
+Retrieval strategy is part of `PipelineConfig`, so it is versioned and snapshot
+along with everything else. That means a switch from dense vector search to
+hybrid, or a reranker upgrade, is replayable and bisectable, not a silent
+behaviour change.
+
+Three modes via `retrieval_mode`:
+
+- `vector` (default): dense ANN over the LanceDB vector column.
+- `bm25`: a built-in, dependency-free Okapi BM25 lexical scorer over the chunk
+  text. Good for exact-term and keyword-heavy queries.
+- `hybrid`: reciprocal-rank fusion of the vector and BM25 result lists, weighted
+  by `hybrid_alpha` (`1.0` = pure vector, `0.0` = pure BM25, `0.5` = balanced).
+
+Rerankers reorder the candidate pool before the final top-k cut, named by
+`reranker`:
+
+- `none` (default), `lexical-overlap-v1` (deterministic, dependency-free), or
+  `cross-encoder/<model>` for real neural reranking (needs the `[local]` extra).
+
+```bash
+# Ad-hoc overrides on a single query (no config file needed):
+rag-timetravel query "refund policy" \
+  --mode hybrid --alpha 0.4 --reranker lexical-overlap-v1 --project ./my_project
+```
+
+```python
+config = PipelineConfig(
+    retrieval_mode="hybrid",
+    hybrid_alpha=0.5,
+    reranker="lexical-overlap-v1",
+    candidate_pool=20,   # 0 = auto (max(top_k * 4, 20))
+)
+```
+
+Because the mode and reranker name are persisted with each snapshot, `replay`
+reconstructs the exact strategy that produced a past answer, even after the live
+pipeline has moved on to a different one.
+
+---
+
+## 13b. Feature: cloud index storage (S3 / GCS / Azure)
+
+Keep the SQLite event log local but put the LanceDB index on an object store.
+Replay works unchanged because LanceDB versions the dataset manifests in the
+bucket, so checking out a historical version reads straight from the cloud.
+
+```python
+pipeline = await RAGPipeline.create(
+    "./my_project",                          # events.db stays here
+    index_uri="s3://my-bucket/rag-index",    # index lives in the bucket
+    storage_options={"AWS_REGION": "us-west-2"},  # optional; merged with env
+)
+```
+
+From the CLI, set an environment variable and every command targets the cloud
+index transparently:
+
+```bash
+export RAG_TIMETRAVEL_INDEX_URI="s3://my-bucket/rag-index"
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-west-2
+rag-timetravel ingest ./docs --recursive --project ./my_project
+rag-timetravel query "refund policy" --project ./my_project
+```
+
+Supported URI schemes: `s3://`, `s3a://`, `gs://`, `gcs://`, `az://`, `abfs://`,
+`abfss://`. Credentials and region come from `storage_options` merged with the
+standard `AWS_*` / `GOOGLE_*` / `AZURE_*` environment variables.
+
+> The event store is SQLite, which needs a POSIX filesystem; only the index
+> goes to the object store. For a fully shared deployment, use the PostgreSQL
+> event store (section 17) alongside a cloud index.
+
+---
+
+## 13c. Feature: exporting traces to OpenTelemetry
+
+Every query records a precise, timestamped trace in the event log. Export it as
+OpenTelemetry spans to any OTLP/HTTP collector (Phoenix, Langfuse, Jaeger,
+Tempo, Honeycomb, ...).
+
+```bash
+# Write the OTLP/JSON payload to a file (or omit --out for stdout).
+rag-timetravel export-traces --query-id <id> --out trace.json --project ./my_project
+```
+
+```python
+from rag_timetravel.observability import TraceExporter
+
+exporter = TraceExporter(pipeline)
+otlp = await exporter.to_otlp(query_id)   # plain dict, no extra deps
+# POST it to your collector:
+#   curl -X POST $OTLP_ENDPOINT/v1/traces -H 'content-type: application/json' -d @trace.json
+
+# Or emit live spans through a configured OpenTelemetry SDK ([otel] extra):
+await exporter.export_otel(query_id)
+```
+
+The payload is a root `rag.query` span with `rag.retrieval` and `rag.generation`
+children carrying retrieval mode, reranker, token counts, and per-phase latency.
+Replays produce the same span shape (`rag.replay=true` on the root), so an
+original and its replay line up directly in a tracing UI. Over HTTP, the same
+payload is available at `GET /traces/{query_id}/otlp`.
+
+---
+
 ## 14. Running the REST API
 
 Expose the whole system over HTTP, including a web dashboard.
@@ -760,7 +867,7 @@ REST API as the single owner of the project.
 |---------|---------|
 | `ingest <path>` | Ingest a file or directory (`--recursive` for trees) |
 | `snapshot` | Take a manual snapshot (`--label`) |
-| `query <text>` | Run a query (`--top-k`, `--chunks`) |
+| `query <text>` | Run a query (`--top-k`, `--chunks`, `--mode`, `--alpha`, `--reranker`) |
 | `replay` | Replay a `--query-id`, or `--text` with `--as-of` |
 | `diff` | Diff `--left` and `--right` runs (`--html` for a report) |
 | `trace` | Print the full event trace for a `--query-id` |
@@ -773,10 +880,12 @@ REST API as the single owner of the project.
 | `drift` | Embedding drift between two snapshots (`--threshold`, `--source`) |
 | `compare-configs` | Compare two configs over a corpus (`--corpus`, `--config-a/b`, `--query`) |
 | `prune` | Apply retention (`--max-snapshots`, `--max-age`, `--dry-run`) |
+| `export-traces` | Export a query trace as OTLP/JSON (`--query-id`, `--out`, `--otel`) |
 | `serve` | Start the REST API and dashboard (`--host`, `--port`) |
 | `mcp` | Start the MCP server |
 
-All commands take `--project` / `-p` (default `./rag_project`).
+All commands take `--project` / `-p` (default `./rag_project`). Set
+`RAG_TIMETRAVEL_INDEX_URI` to open the index from an object store (S3/GCS/Azure).
 
 ### REST endpoints
 
@@ -794,6 +903,7 @@ All commands take `--project` / `-p` (default `./rag_project`).
 | GET | `/snapshots/{a}/{b}/diff` | Chunk-set diff between snapshots |
 | GET | `/lineage/{left}/{right}` | Lineage explanation |
 | GET | `/drift/{a}/{b}` | Embedding drift between snapshots |
+| GET | `/traces/{query_id}/otlp` | Export a query trace as OTLP/JSON |
 | POST | `/regression/run` | Run the golden-query suite |
 | POST | `/compare-configs` | Compare two configs over a corpus |
 | GET | `/events` | Query the raw event log |

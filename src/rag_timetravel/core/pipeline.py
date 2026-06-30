@@ -92,6 +92,8 @@ class RAGPipeline:
         base_path: str,
         config: PipelineConfig | None = None,
         embedder: Embedder | None = None,
+        index_uri: str | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> RAGPipeline:
         """
         Create a pipeline rooted at `base_path`.
@@ -99,6 +101,20 @@ class RAGPipeline:
         Creates two sub-paths:
             {base_path}/events.db  (SQLite event store)
             {base_path}/lancedb/   (LanceDB vector index)
+
+        Cloud index storage
+        --------------------
+        Pass ``index_uri`` to place the LanceDB index on an object store while
+        keeping the SQLite event log local::
+
+            RAGPipeline.create(
+                "./proj",
+                index_uri="s3://my-bucket/rag-index",
+            )
+
+        Credentials/region come from ``storage_options`` merged with the
+        environment (see ``rag_timetravel.core.storage``). Time-travel replay
+        works unchanged: LanceDB versions the dataset manifests in the bucket.
         """
         import os
 
@@ -109,10 +125,11 @@ class RAGPipeline:
 
         store = await EventStore.create(f"{base_path}/events.db")
         index = await IndexManager.create(
-            db_path=f"{base_path}/lancedb",
+            db_path=index_uri or f"{base_path}/lancedb",
             config=config,
             store=store,
             embedder=embedder,
+            storage_options=storage_options,
         )
 
         # Persist config so it can be reconstructed during replay
@@ -177,6 +194,8 @@ class RAGPipeline:
                 chunk_ids=[c.chunk_id for c in chunks],
                 scores=[c.score for c in chunks],
                 latency_ms=retrieval_ms,
+                retrieval_mode=self._config.retrieval_mode,
+                reranker=self._config.reranker,
             )
         )
 
